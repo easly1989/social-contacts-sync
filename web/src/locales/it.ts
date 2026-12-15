@@ -933,6 +933,8 @@ const it: typeof en = {
       },
     },
     signin: {
+      noContactsTitle: "Google non ha dato all'app l'accesso ai tuoi contatti",
+      noContactsText: "Nella schermata dei permessi di Google la voce Contatti non era selezionata, quindi l'accesso non può leggere i tuoi contatti. Accedi di nuovo e lascia selezionato «Visualizzare, modificare, scaricare ed eliminare definitivamente i tuoi contatti».",
       expiredTitle: "Google ha chiuso l'accesso dell'app ai tuoi contatti",
       expiredText: "Google chiude l'accesso dopo 7 giorni finché il tuo progetto Google è in modalità Test, oppure quando l'accesso dell'app viene rimosso dal tuo account Google. Accedi di nuovo per continuare: cronologia, impostazioni e collegamenti a WhatsApp e Telegram restano come sono.",
       expiredTip: "Per non doverlo rifare ogni settimana, pubblica l'app nel tuo progetto Google: nella console di Google Cloud apri Google Auth Platform → Pubblico (Schermata consenso OAuth nelle console meno recenti) e scegli Pubblica app. All'accesso vedrai l'avviso «app non verificata», come adesso, e l'accesso non scadrà più dopo 7 giorni.",

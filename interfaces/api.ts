@@ -170,6 +170,8 @@ export interface SessionStatus {
   setupDone?: boolean;
   /** Google stopped accepting the saved sign-in (e.g. after 7 days in Testing): sign in again. */
   googleExpired?: boolean;
+  /** The Google sign-in was refused because the Contacts permission was left unticked on Google's consent screen. */
+  googleNoContacts?: boolean;
   enforcePayments: boolean;
   purchased: boolean;
   /** Running inside the desktop app. */

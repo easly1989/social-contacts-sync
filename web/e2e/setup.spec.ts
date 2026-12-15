@@ -112,6 +112,15 @@ test("an expired Google sign-in asks to sign in again inside the app, never in t
   expect(new URL(backend.requested("/api/google_auth_start")!.url()).searchParams.get("return")).toBe("/app/contacts");
 });
 
+test("a Google sign-in refused for lack of the Contacts permission says what to tick", async ({ page }) => {
+  Object.assign(backend.status, { googleConfigured: true, googleConnected: false, googleNoContacts: true, whatsappSaved: true, setupDone: true });
+  await page.goto("/app");
+  const card = page.getByTestId("signin-needed");
+  await expect(card.getByTestId("signin-no-contacts")).toContainText("Google didn't give the app access to your contacts");
+  await expect(card.getByTestId("signin-expired")).toHaveCount(0);
+  await screenshot(page, "12c-signin-no-contacts");
+});
+
 test("a page that finds the sign-in gone asks for it in place", async ({ page }) => {
   Object.assign(backend.status, { googleConfigured: true, googleConnected: true, whatsappConnected: true, setupDone: true });
   await page.route("**/api/contacts", (route) => {

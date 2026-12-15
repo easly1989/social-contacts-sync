@@ -12,6 +12,17 @@ import { sized } from "./cleanup/people";
 
 const pageSize: number = 250;
 
+const contactsScope = "https://www.googleapis.com/auth/contacts";
+
+/**
+ * Google's consent screen lets the user leave the Contacts box unticked and
+ * still sign in: the token then can't read a single contact. A grant that
+ * names no scopes at all (older saves, test doubles) is given the benefit of the doubt.
+ */
+export function lacksContactsAccess(scope?: string | null): boolean {
+  return Boolean(scope) && !scope!.split(/\s+/).includes(contactsScope);
+}
+
 export function generateGoogleAuthUrl(
   redirectUri: string,
   state: string
@@ -24,7 +35,7 @@ export function generateGoogleAuthUrl(
   return oauth2Client.generateAuthUrl({
     access_type: "offline",
     // The profile and email permissions read the signed-in account (issue #107); both are non-sensitive.
-    scope: ["https://www.googleapis.com/auth/contacts", "profile", "email"],
+    scope: [contactsScope, "profile", "email"],
     state,
     prompt: "consent",
   });
