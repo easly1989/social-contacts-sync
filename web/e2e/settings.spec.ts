@@ -136,6 +136,30 @@ test("desktop: Google account and sources can be signed out and unlinked, and co
   expect(new URL(backend.requested("/api/google_auth_start")!.url()).searchParams.get("return")).toBe("/app/settings/google");
 });
 
+test("desktop: a WhatsApp start waiting for a QR code shows it in the card, a saved link reconnecting does not", async ({ page }) => {
+  // The saved link timed out twice and was deleted: the new start waits for a scan.
+  Object.assign(backend.status, { whatsappConnected: false, whatsappSaved: false, whatsappStarting: true });
+  await page.goto("/app/settings/sources");
+  const whatsapp = page.getByTestId("settings-source-whatsapp");
+  await expect(whatsapp.getByTestId("settings-whatsapp-link")).toBeVisible();
+  await expect(whatsapp.getByText("Reconnecting…")).toHaveCount(0);
+  await expect.poll(() => backend.requested("/api/init_whatsapp")).toBeTruthy();
+  await backend.send(EventType.WhatsAppQR, "2@fake-qr-payload,for-the-e2e-tests");
+  await expect(whatsapp.getByTestId("settings-whatsapp-link").locator("canvas")).toBeVisible();
+  await expect(whatsapp.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+  await screenshot(page, "35-settings-whatsapp-qr");
+
+  // A saved link that is still reconnecting says so, with no code.
+  Object.assign(backend.status, { whatsappSaved: true });
+  await page.goto("/app/settings/sources");
+  await expect(whatsapp.getByText("Reconnecting…")).toBeVisible();
+  await expect(whatsapp.getByTestId("settings-whatsapp-link")).toHaveCount(0);
+
+  // And the card turns into Connected by itself when the start ends.
+  Object.assign(backend.status, { whatsappConnected: true, whatsappStarting: false });
+  await expect(whatsapp.getByText("Connected")).toBeVisible({ timeout: 10_000 });
+});
+
 test("desktop: LinkedIn reads are on by default, said once before a sync, and can be turned off (issue #80)", async ({ page }) => {
   backend.pinnedProfiles = { instagram: 4, linkedin: 3 };
   const initSync = () => backend.requests.filter((r) => new URL(r.url()).pathname === "/api/init_sync").map((r) => new URL(r.url()).searchParams.get("linkedin_rereads"));
