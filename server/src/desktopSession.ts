@@ -82,6 +82,13 @@ export function whatsappDataPath(): string | undefined {
   return path.join(process.env.SCS_DATA_DIR, "whatsapp");
 }
 
+/** Deletes the saved WhatsApp link (the phone no longer accepts it, or the user unlinked). */
+export function resetWhatsAppSession(): void {
+  const dir = whatsappDataPath();
+  // Chrome may take a moment to let go of its profile on Windows.
+  if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+}
+
 /** A linked-device session saved by a previous run. */
 export function hasSavedWhatsAppSession(): boolean {
   const dir = whatsappDataPath();
