@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { ArrowRight, CircleCheck, RefreshCw, RotateCcw } from "lucide-vue-next";
+import { CircleCheck, RefreshCw } from "lucide-vue-next";
 
+import LastSyncStrip from "../LastSyncStrip.vue";
 import SourceMark from "../SourceMark.vue";
 import StatTile from "../StatTile.vue";
 import TelegramLink from "../TelegramLink.vue";
@@ -76,9 +77,10 @@ async function readAgain(network: string): Promise<void> {
     </section>
     <p v-else-if="run.runId" class="flex items-center gap-2 text-sm text-success"><CircleCheck class="size-5" />{{ $t("summary.allDone") }}</p>
 
+    <!-- Its details and the one-click Undo all (issue #121). -->
+    <LastSyncStrip v-if="run.runId" :run-id="run.runId" />
+
     <div class="flex flex-wrap gap-3">
-      <router-link v-if="run.runId" :to="`/app/history/${run.runId}`" class="btn btn-sm">{{ $t("syncRun.openReport") }}<ArrowRight class="size-4" /></router-link>
-      <router-link v-if="run.runId" :to="`/app/history/${run.runId}`" class="btn btn-ghost btn-sm"><RotateCcw class="size-4" />{{ $t("summary.undo") }}</router-link>
       <span class="flex-1"></span>
       <button type="button" class="btn btn-primary btn-sm" @click="resetRun(), emit('run')">{{ $t("summary.newSync") }}</button>
     </div>

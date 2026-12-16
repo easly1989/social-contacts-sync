@@ -2,6 +2,7 @@ import { computed, reactive, ref } from "vue";
 
 import { api } from "./api";
 import { i18n } from "./i18n";
+import { notifyDone } from "./notify";
 import { addHandler } from "./services/ws";
 import { linkedinRereads } from "./profileLinks";
 import { syncPrefs } from "./syncPrefs";
@@ -62,6 +63,9 @@ function onProgress(update: SyncProgress): void {
   if (update.runId) {
     run.runId = update.runId;
     run.cancelled = Boolean(update.cancelled);
+    // Desktop, window out of sight: a notification says it ended (issue #121).
+    const { t } = i18n.global;
+    void notifyDone(t(run.cancelled ? "notify.syncStopped" : "notify.syncDone"), t("dashboard.syncResult", { applied: run.counters.added + run.counters.replaced, queued: run.counters.queued ?? 0 }));
   }
 }
 addHandler(EventType.SyncProgress, onProgress);

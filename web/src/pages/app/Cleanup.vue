@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { CircleCheck, Copy, Globe, Phone, RefreshCw, Sparkles, TriangleAlert } from "lucide-vue-next";
 
@@ -10,10 +10,12 @@ import DuplicatesTable from "../../components/cleanup/DuplicatesTable.vue";
 import MergePanel from "../../components/cleanup/MergePanel.vue";
 import MergePreview from "../../components/cleanup/MergePreview.vue";
 import SharedNumberCard from "../../components/cleanup/SharedNumberCard.vue";
+import WaitProgress from "../../components/WaitProgress.vue";
 import { api, ApiError, withGoogleDetail } from "../../api";
 import { browserRegion, cleanupSummary } from "../../cleanupState";
+import { cleanupUndo, undoCleanupAction } from "../../cleanupUndo";
 import { number, relativeTime } from "../../format";
-import { CleanupScan, MergeBatchResult, MissingCountryCode } from "../../../../interfaces/api";
+import { CleanupScan, MergeBatchResult, MissingCountryCode, ScanProgress } from "../../../../interfaces/api";
 
 // Mockup 4 in issue #8 (issues #28 and #30).
 type Tab = "duplicates" | "shared" | "missing";
@@ -27,7 +29,7 @@ const reviewing = ref<{ groupId: string; keepId: string }>();
 /** The groups the merge preview is about. */
 const batch = ref<{ groupId: string; keepId: string }[]>();
 /** The last change, with undo: a merge, many merges, a kept number or fixed country codes. */
-const done = ref<{ message: string; undoneMessage: string; actionId: string; undone?: boolean; undoing?: boolean }>();
+const done = ref<{ message: string; undoneMessage: string; actionId: string; undone?: boolean; groups?: number }>();
 const busy = ref(false);
 const actionError = ref<string>();
 
@@ -45,9 +47,23 @@ function syncSummary(): void {
     : undefined;
 }
 
+// The scan reads the address book a page at a time: the server says how far it is, once a second (issue #121).
+const scanProgress = ref<ScanProgress | null>(null);
+const scanStartedAt = ref(0);
+let scanPoll: number | undefined;
+const scanText = computed(() =>
+  scanProgress.value?.total ? t("cleanup.scanReading", { read: number(scanProgress.value.read, locale.value), total: number(scanProgress.value.total, locale.value) }) : t("cleanup.scanStarting")
+);
+
 async function runScan(): Promise<void> {
   scanning.value = true;
   scanError.value = false;
+  scanProgress.value = null;
+  scanStartedAt.value = Date.now();
+  scanPoll = window.setInterval(async () => {
+    const progress = await api.scanProgress().catch(() => null);
+    if (scanning.value) scanProgress.value = progress;
+  }, 1000);
   try {
     scan.value = await api.scan(browserRegion());
     reviewing.value = undefined;
@@ -56,6 +72,7 @@ async function runScan(): Promise<void> {
   } catch {
     scanError.value = true;
   }
+  window.clearInterval(scanPoll);
   scanning.value = false;
 }
 
@@ -74,7 +91,7 @@ function onMerged(actionId: string): void {
 /** The server's scan after a batch: it dropped the merged groups and the contacts they deleted. */
 async function onBatchMerged(result: MergeBatchResult): Promise<void> {
   batch.value = undefined;
-  if (result.actionId) done.value = { message: t("cleanup.batchMerged", { groups: t("cleanup.previewGroups", result.merged), contacts: t("cleanup.previewRemoved", result.removed) }), undoneMessage: t("cleanup.batchUndone"), actionId: result.actionId };
+  if (result.actionId) done.value = { message: t("cleanup.batchMerged", { groups: t("cleanup.previewGroups", result.merged), contacts: t("cleanup.previewRemoved", result.removed) }), undoneMessage: t("cleanup.batchUndone"), actionId: result.actionId, groups: result.merged };
   actionError.value = result.skipped.length ? t("cleanup.batchSkipped", result.skipped.length) : undefined;
   await refreshScan();
 }
@@ -194,19 +211,17 @@ const markGroupsShared = (groupIds: string[]) =>
 
 async function undoDone(): Promise<void> {
   const m = done.value!;
-  m.undoing = true;
-  try {
-    await api.undoCleanup(m.actionId);
-    m.undone = true;
-    scan.value!.stale = true;
-  } finally {
-    m.undoing = false;
-  }
+  await undoCleanupAction(m.actionId, m.groups);
+  m.undone = true;
+  scan.value!.stale = true;
 }
+/** The count of the undo running for the last change. */
+const undoProgress = computed(() => (done.value && cleanupUndo.value?.actionId === done.value.actionId ? cleanupUndo.value : undefined));
 
 onMounted(async () => {
   scan.value = (await api.cleanup().catch(() => ({ scan: null }))).scan;
 });
+onUnmounted(() => window.clearInterval(scanPoll));
 </script>
 
 <template>
@@ -226,17 +241,29 @@ onMounted(async () => {
       <p class="mt-2 text-sm text-base-content/70">{{ $t("cleanup.introText") }}</p>
       <p v-if="scanError" class="mt-4 text-sm text-error">{{ $t("cleanup.scanError") }}</p>
       <button type="button" class="btn btn-primary mt-6" :disabled="scanning" @click="runScan">
-        <span v-if="scanning" class="loading loading-spinner loading-sm"></span><RefreshCw v-else class="size-4" />
+        <RefreshCw class="size-4" :class="{ 'animate-spin motion-reduce:animate-none': scanning }" />
         {{ scanning ? $t("cleanup.scanning") : $t("cleanup.scan") }}
       </button>
+      <WaitProgress v-if="scanning" class="mt-5 text-left" :done="scanProgress?.read ?? 0" :total="scanProgress?.total" :started-at="scanStartedAt" :text="scanText" />
     </section>
 
     <template v-else>
+      <div v-if="scanning" class="mb-4 rounded-box border border-base-300 bg-base-100 p-4">
+        <WaitProgress :done="scanProgress?.read ?? 0" :total="scanProgress?.total" :started-at="scanStartedAt" :text="scanText" />
+      </div>
       <div v-if="scanError" class="alert alert-error mb-4 text-sm" role="alert">{{ $t("cleanup.scanError") }}</div>
       <div v-if="done" class="alert mb-4 text-sm" :class="done.undone ? '' : 'alert-success alert-soft'" role="status">
         <CircleCheck class="size-4" />
         <span class="flex-1">{{ done.undone ? done.undoneMessage : done.message }}</span>
-        <button v-if="!done.undone" type="button" class="btn btn-ghost btn-xs" :disabled="done.undoing" @click="undoDone">{{ $t("report.undo") }}</button>
+        <button v-if="!done.undone" type="button" class="btn btn-ghost btn-xs" :disabled="Boolean(cleanupUndo)" @click="undoDone">{{ $t("report.undo") }}</button>
+      </div>
+      <div v-if="undoProgress" class="mb-4 rounded-box border border-base-300 bg-base-100 p-4">
+        <WaitProgress
+          :done="undoProgress.done"
+          :total="undoProgress.total"
+          :started-at="undoProgress.startedAt"
+          :text="undoProgress.total ? $t('wait.undoingCount', { done: number(undoProgress.done, locale), total: number(undoProgress.total, locale) }) : $t('wait.undoing')"
+        />
       </div>
       <div v-if="actionError" class="alert alert-error alert-soft mb-4 text-sm" role="alert">{{ actionError }}</div>
       <div v-if="scan.stale && !done?.undone" class="alert alert-warning alert-soft mb-4 text-sm" role="status">

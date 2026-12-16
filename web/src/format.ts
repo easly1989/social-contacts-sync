@@ -20,6 +20,13 @@ export function duration(ms: number, locale: string): string {
   return new Intl.NumberFormat(locale, { style: "unit", unit: "second", unitDisplay: "short" }).format(Math.max(1, Math.round(ms / 1000)));
 }
 
+/** Time left at the pace measured so far; none before anything is done (or in the first seconds, when the pace is a guess) and none once it is. */
+export function timeLeft(done: number, total: number, startedAt: number, now = Date.now()): number | undefined {
+  const elapsed = now - startedAt;
+  if (done < 1 || done >= total || elapsed < 3000) return undefined;
+  return Math.round(((total - done) * elapsed) / done);
+}
+
 export function dateTime(iso: string, locale: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 }

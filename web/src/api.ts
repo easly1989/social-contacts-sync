@@ -1,5 +1,5 @@
 import { Coverage, LinkedNetworks, PinnedProfiles, ProfileBulkState, ProfileLinked, ProfileLinkRequest, ProfileScanState, ProfileSearchState, ProfilesOverview, SocialNetwork, Contact, ContactInput, ContactLabel, ContactsList, ContactResult, LinkLookup, LoginSearchResult, LoginSearchState, SyncCounters, TelegramState, CleanupActionSummary, CleanupScan, CleanupSummary, DesktopInfo, DuplicateGroup, GoogleAccount, MergeRequest, GoogleStats, RunRecord, RunSummary, SessionStatus, UpdateCheck } from "../../interfaces/api";
-import { MergeBatchPreview, MergeBatchResult } from "../../interfaces/api";
+import { MergeBatchPreview, MergeBatchResult, ScanProgress } from "../../interfaces/api";
 
 // Small typed wrappers around the server API.
 
@@ -83,12 +83,16 @@ export const api = {
   fixCountryCodes: (items: { contactId: string; value: string }[]) =>
     post<{ actionId: string; fixed: number; summary: CleanupSummary }>("/api/cleanup/fix_country_codes", { items }),
   cleanupActions: () => get<CleanupActionSummary[]>("/api/cleanup/actions"),
-  /** A big batch is undone a few groups a request: asks again while the server says groups `remaining`. */
-  undoCleanup: async (id: string, onRemaining?: (remaining: number) => void): Promise<void> => {
+  scanProgress: () => get<ScanProgress | null>("/api/cleanup/scan/progress"),
+  /** A big batch is undone a few groups a request: asks again while the server says groups `remaining`; `onProgress`: groups undone, of the batch. */
+  undoCleanup: async (id: string, onProgress?: (done: number, total: number) => void): Promise<void> => {
+    let total = 0;
     for (;;) {
-      const { remaining } = await post<{ ok: true; remaining?: number }>(`/api/cleanup/actions/${encodeURIComponent(id)}/undo`);
-      if (!remaining) return;
-      onRemaining?.(remaining);
+      const answer = await post<{ ok: true; remaining?: number; total?: number }>(`/api/cleanup/actions/${encodeURIComponent(id)}/undo`);
+      if (!answer.remaining) return;
+      // The first answer's total is the whole batch: the later ones count what was left by then.
+      total ||= answer.total ?? answer.remaining;
+      onProgress?.(total - answer.remaining, total);
     }
   },
   // Profile links (issue #51).

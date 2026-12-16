@@ -5,6 +5,7 @@ import { useRouter } from "vue-router";
 import { ArrowRight, CircleAlert, ImagePlus, ListChecks, LoaderCircle, Play, RefreshCw, Search, Sparkles, UserSearch } from "lucide-vue-next";
 
 import AppShell from "../../components/AppShell.vue";
+import LastSyncStrip from "../../components/LastSyncStrip.vue";
 import PhotoZoom from "../../components/PhotoZoom.vue";
 import SourceMark from "../../components/SourceMark.vue";
 import SyncSettings from "../../components/sync/SyncSettings.vue";
@@ -28,9 +29,11 @@ const linked = ref<LinkedNetworks>();
 const coverage = ref<Coverage>();
 const coverageError = ref(false);
 const runs = ref<RunSummary[]>([]);
+/** The last sync's report, as the Last sync strip read it: the latest photos come from it. */
 const lastRun = ref<RunRecord>();
 // Review entries (issue #84) are in the activity, but the last sync is a sync.
 const lastSync = computed(() => runs.value.find((r) => r.mode !== "session"));
+const runsLoaded = ref(false);
 const loading = ref(false);
 
 const percent = (count: number) => (coverage.value?.total ? Math.round((count / coverage.value.total) * 100) : 0);
@@ -109,7 +112,7 @@ async function load(refresh = false): Promise<void> {
   account.value = a;
   linked.value = l;
   runs.value = r;
-  lastRun.value = lastSync.value ? await api.run(lastSync.value.id).catch(() => undefined) : undefined;
+  runsLoaded.value = true;
   try {
     coverage.value = await api.coverage(refresh);
   } catch {
@@ -136,6 +139,9 @@ const syncNow = () => router.push({ path: "/app/sync", query: running.value ? { 
     </template>
 
     <div class="grid gap-5 xl:grid-cols-3">
+      <!-- The last sync, with its Undo all (issue #121) -->
+      <LastSyncStrip v-if="runsLoaded" class="xl:col-span-3" :run-id="lastSync?.id" @loaded="lastRun = $event" />
+
       <!-- Photo coverage in three parts (issue #85) -->
       <section class="rounded-box border border-base-300 bg-base-100 xl:col-span-2" data-testid="coverage">
         <div class="flex flex-wrap items-center gap-x-8 gap-y-4 p-6">
@@ -176,10 +182,6 @@ const syncNow = () => router.push({ path: "/app/sync", query: running.value ? { 
             </ul>
             <div v-else-if="coverageError" class="mt-2 flex items-center gap-1.5 text-sm text-error"><CircleAlert class="size-4" />{{ $t("dashboard.statsError") }}</div>
             <div v-else class="mt-3 space-y-2"><div class="skeleton h-4 w-64"></div><div class="skeleton h-4 w-56"></div><div class="skeleton h-4 w-60"></div></div>
-            <div v-if="lastSync" class="mt-3 flex items-center gap-1.5 text-xs text-base-content/60">
-              <ImagePlus class="size-3.5" />{{ $t("dashboard.lastSync", { count: lastSync.counters.added + lastSync.counters.replaced, when: relativeTime(lastSync.startedAt, locale) }) }}
-            </div>
-            <div v-else class="mt-3 text-xs text-base-content/60">{{ $t("dashboard.noSyncYet") }}</div>
           </div>
           <div class="w-full sm:w-auto">
             <!-- A fixed width, so the percentage doesn't move what sits beside it. -->

@@ -245,7 +245,9 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
         <span v-if="done" class="grid size-10 place-items-center rounded-full bg-success text-success-content"><Check class="size-5" /></span>
         <div class="min-w-[14rem] flex-1">
           <h2 class="text-lg font-bold">{{ title }}</h2>
-          <p class="text-sm text-base-content/60">{{ done ? $t("syncRun.checked", { checked: number(run.checked, locale), total: number(run.total ?? run.checked, locale) }) : eta ? $t("syncRun.eta", { minutes: eta }) : $t("runTab.keepOpen") }}</p>
+          <p v-if="done || eta" class="text-sm text-base-content/60">{{ done ? $t("syncRun.checked", { checked: number(run.checked, locale), total: number(run.total ?? run.checked, locale) }) : $t("syncRun.eta", { minutes: eta }) }}</p>
+          <!-- Closing the window ends the sync (the server stops with its page); minimising it doesn't (issue #121). -->
+          <p v-if="running" class="mt-0.5 flex items-start gap-1.5 text-sm text-base-content/60" data-testid="keep-open"><Info class="mt-0.5 size-4 shrink-0" aria-hidden="true" />{{ $t(isDesktop ? "runTab.keepOpenDesktop" : "runTab.keepOpen") }}</p>
         </div>
         <button v-if="queued" type="button" class="btn btn-primary btn-sm" @click="emit('review')"><ListChecks class="size-4" />{{ $t("runTab.startReviewing", queued) }}</button>
         <router-link v-if="done" :to="`/app/history/${run.runId}`" class="btn btn-sm">{{ $t("syncRun.openReport") }}<ArrowRight class="size-4" /></router-link>

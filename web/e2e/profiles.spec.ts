@@ -416,7 +416,7 @@ test("Apply all safe, Skip all and Search wait while a sync runs (issue #118)", 
 test("Start waits while Review applies contacts, and a sync the server holds back says so (issue #118)", async ({ page }) => {
   backend.profiles!.bulk = { running: true, done: 1, total: 5, contacts: 1, profiles: 1, photos: 1, failed: [] };
   await page.goto("/app/sync?step=run");
-  await expect(page.getByTestId("run-blocked")).toContainText("Review is applying or undoing contacts.");
+  await expect(page.getByTestId("run-blocked")).toContainText("An undo, or a bulk action in Review, is running.");
   await expect(page.getByTestId("run-start")).toBeDisabled();
   await screenshot(page, "75h-run-blocked", { fullPage: false });
   backend.profiles!.bulk = { running: false, done: 5, total: 5, contacts: 5, profiles: 5, photos: 5, failed: [], finishedAt: new Date().toISOString() };

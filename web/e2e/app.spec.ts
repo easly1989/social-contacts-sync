@@ -27,7 +27,7 @@ test("dashboard: coverage in three parts, next steps, sources and activity (issu
     /No photo and no source\s*284\s*23%/,
   ]);
   // The last sync, not the review made after it.
-  await expect(page.getByText("Last sync added 7 photos")).toBeVisible();
+  await expect(page.getByTestId("last-sync")).toContainText("7 photos applied");
 
   const steps = page.getByTestId("next-steps").getByRole("listitem");
   await expect(steps).toHaveText([
@@ -197,11 +197,15 @@ test("report: tabs, search, undo and CSV export", async ({ page }) => {
   await expect.poll(() => backend.undoRequests).toEqual([{ id: run.id, body: { indexes: [1] } }]);
   await expect(page.getByRole("row", { name: /Marco Rossi/ })).toContainText("Undone");
 
-  page.once("dialog", (dialog) => dialog.accept());
+  // Asked inside the app, with what goes back, and not by the browser.
+  let nativeDialogs = 0;
+  page.on("dialog", (dialog) => void (nativeDialogs++, dialog.dismiss()));
   await page.getByRole("button", { name: "Undo this sync" }).click();
+  await page.getByTestId("undo-confirm").getByRole("button", { name: "Undo 6 changes" }).click();
   await expect.poll(() => backend.undoRequests.length).toBe(2);
   expect(backend.undoRequests[1].body).toEqual({});
   await expect(page.getByRole("button", { name: "Undo this sync" })).toBeDisabled();
+  expect(nativeDialogs).toBe(0);
 
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export CSV" }).click();

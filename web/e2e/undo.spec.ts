@@ -1,0 +1,268 @@
+import { test, expect, Page } from "@playwright/test";
+
+import { EventType } from "../../interfaces/api";
+import { FakeBackend, screenshot } from "./backend";
+import { sampleRun, sampleScan } from "./fixtures";
+
+// One-click undo, counters on long waits and the notification of a finished task (issue #121), with the backend mocked.
+let backend: FakeBackend;
+let nativeDialogs = 0;
+
+test.beforeEach(async ({ page }) => {
+  backend = new FakeBackend(page);
+  Object.assign(backend.status, { whatsappConnected: true, googleConnected: true });
+  backend.runs = [sampleRun()];
+  nativeDialogs = 0;
+  // The browser's own confirm is what "Undo all" no longer uses.
+  page.on("dialog", (dialog) => void (nativeDialogs++, dialog.dismiss()));
+  await backend.install();
+});
+
+test.afterEach(() => expect(nativeDialogs).toBe(0));
+
+const strip = (page: Page) => page.getByTestId("last-sync");
+const confirmDialog = (page: Page) => page.getByRole("dialog", { name: "Undo this sync?" });
+const counters = (c: Partial<Record<string, number>>) => ({ added: 0, replaced: 0, kept: 0, alreadyHadPhoto: 0, noMatch: 0, errors: 0, ...c });
+
+test("Last sync strip: no sync yet", async ({ page }) => {
+  backend.runs = [];
+  await page.goto("/app");
+  await expect(strip(page)).toContainText("No sync yet: start one to fill in missing photos.");
+  await expect(strip(page).getByRole("button")).toHaveCount(0);
+  await screenshot(page, "50-last-sync-none");
+});
+
+test("Last sync strip: Undo all asks inside the app, then undoes the whole sync in one request", async ({ page }) => {
+  await page.goto("/app");
+  await expect(strip(page)).toContainText("7 photos applied");
+  await expect(strip(page)).toContainText("1 error");
+  await expect(strip(page).getByRole("link", { name: "Details" })).toHaveAttribute("href", `/app/history/${backend.runs[0].id}`);
+  await screenshot(page, "51-last-sync-available");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "51-last-sync-available-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  // A touch target of 44 px.
+  expect((await strip(page).getByRole("button", { name: "Undo all" }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+  await strip(page).getByRole("button", { name: "Undo all" }).click();
+  const dialog = confirmDialog(page);
+  await expect(dialog).toContainText("Photos it added are removed and replaced photos are restored.");
+  await screenshot(page, "52-undo-confirm");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "52-undo-confirm-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  // Cancel writes nothing.
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(backend.undoRequests).toEqual([]);
+
+  await strip(page).getByRole("button", { name: "Undo all" }).click();
+  await dialog.getByRole("button", { name: "Undo 7 changes" }).click();
+  await expect.poll(() => backend.undoRequests).toEqual([{ id: backend.runs[0].id, body: {} }]);
+  // Undone: the badge, no button.
+  await expect(strip(page).getByTestId("last-sync-undone")).toBeVisible();
+  await expect(strip(page).getByRole("button", { name: "Undo all" })).toHaveCount(0);
+  await expect(page.getByTestId("wait-progress")).toHaveCount(0);
+  await screenshot(page, "53-last-sync-undone");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "53-last-sync-undone-dark");
+});
+
+test("Undo all shows one counter, n of N, and a time left only once it can be measured", async ({ page }) => {
+  // The server undoes one entry each time the page reads the run: a slow undo to look at.
+  backend.undoPace = 1;
+  await page.clock.install();
+  await page.goto("/app");
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await strip(page).getByRole("button", { name: "Undo all" }).click();
+  await confirmDialog(page).getByRole("button", { name: "Undo 7 changes" }).click();
+  const progress = strip(page).getByTestId("wait-progress");
+  await expect(progress).toHaveText("Undoing: 0 of 7 changes");
+  await expect(page.getByTestId("wait-progress")).toHaveCount(1);
+  await screenshot(page, "54-undo-counter");
+
+  // One entry a poll; the first seconds say nothing about the time left.
+  await page.clock.runFor(1500);
+  await expect(progress).toHaveText("Undoing: 1 of 7 changes");
+  // At 3 s, 2 done: 5 left at 1.5 s each.
+  await page.clock.runFor(1500);
+  await expect(progress).toHaveText("Undoing: 2 of 7 changes · about 8 sec left");
+  // At 4.5 s, 3 done: 4 left.
+  await page.clock.runFor(1500);
+  await expect(progress).toHaveText("Undoing: 3 of 7 changes · about 6 sec left");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "54-undo-counter-dark");
+  // The rest, a poll at a time (each one waits for the page's answer).
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(1500);
+      return strip(page).getByTestId("last-sync-undone").count();
+    })
+    .toBe(1);
+  await expect(page.getByTestId("wait-progress")).toHaveCount(0);
+});
+
+test("Undo all while the server is busy says why, and the button stays", async ({ page }) => {
+  backend.undoBusy = true;
+  await page.goto("/app");
+  await strip(page).getByRole("button", { name: "Undo all" }).click();
+  await confirmDialog(page).getByRole("button", { name: "Undo 7 changes" }).click();
+  await expect(strip(page).getByRole("alert")).toContainText("A sync, an undo or another bulk action is still running");
+  await expect(strip(page).getByRole("button", { name: "Undo all" })).toBeEnabled();
+  await expect(page.getByTestId("wait-progress")).toHaveCount(0);
+  await screenshot(page, "55-last-sync-busy");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "55-last-sync-busy-dark");
+});
+
+test("a sync running keeps Undo all from starting and says so", async ({ page }) => {
+  await page.goto("/app");
+  await page.getByTestId("sync-now").click();
+  await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
+  await backend.send(EventType.SyncProgress, { progress: 10, syncCount: 0, totalContacts: 10, checked: 1, phase: "photos", counters: counters({}) });
+  // The sync page tells that closing it ends the sync.
+  await expect(page.getByTestId("keep-open")).toHaveText("Closing this page stops the sync. You can use the rest of the app meanwhile.");
+  await screenshot(page, "55b-sync-keep-open");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "55b-sync-keep-open-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.getByRole("link", { name: "Dashboard" }).first().click();
+  await expect(strip(page).getByRole("button", { name: "Undo all" })).toBeDisabled();
+  await expect(strip(page).getByTestId("undo-blocked")).toContainText("still running");
+  await screenshot(page, "55c-last-sync-blocked");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "55c-last-sync-blocked-dark");
+  expect(backend.undoRequests).toEqual([]);
+});
+
+test("the sync summary has the same strip, and Undo all there counts too", async ({ page }) => {
+  backend.runs = [sampleRun("run-1")];
+  await page.goto("/app/sync");
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
+  await backend.send(EventType.SyncProgress, { progress: 100, syncCount: 7, totalContacts: 10, checked: 10, counters: counters({ added: 6, replaced: 1, errors: 1 }), runId: "run-1" });
+  await expect(page.getByRole("heading", { name: "Sync complete" })).toBeVisible();
+  await page.getByTestId("wizard-step-summary").click();
+  await expect(strip(page)).toContainText("7 photos applied");
+  await screenshot(page, "56-summary-strip");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "56-summary-strip-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await strip(page).getByRole("button", { name: "Undo all" }).click();
+  await confirmDialog(page).getByRole("button", { name: "Undo 7 changes" }).click();
+  await expect.poll(() => backend.undoRequests).toEqual([{ id: "run-1", body: {} }]);
+  await expect(strip(page).getByTestId("last-sync-undone")).toBeVisible();
+  // The old link to the report is the strip's Details.
+  await expect(page.getByRole("link", { name: "Undo this sync" })).toHaveCount(0);
+});
+
+test("the duplicate scan counts the contacts read, n of N, and the time left once measured", async ({ page }) => {
+  let finish!: () => void;
+  backend.scanGate = new Promise<void>((resolve) => (finish = resolve));
+  backend.nextScan = sampleScan();
+  await page.goto("/app/cleanup");
+  await page.getByRole("button", { name: "Scan my contacts" }).click();
+  const progress = page.getByTestId("wait-progress");
+  // Google hasn't answered with a total yet.
+  await expect(progress).toHaveText("Reading your contacts…");
+  await screenshot(page, "57-scan-starting");
+  backend.scanProgress = { read: 1000, total: 1284 };
+  await expect(progress).toContainText("Reading contacts: 1,000 of 1,284");
+  await expect(progress).not.toContainText("left");
+  await screenshot(page, "57-scan-counter");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "57-scan-counter-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  // After a few seconds the pace is known.
+  await expect(progress).toContainText(/Reading contacts: 1,000 of 1,284 · about \d+ sec left/, { timeout: 10_000 });
+  finish();
+  await expect(progress).toHaveCount(0);
+  await expect(page.getByTestId("duplicates-table")).toBeVisible();
+
+  // Scanning again shows the same counter above the results.
+  backend.scanGate = new Promise<void>((resolve) => (finish = resolve));
+  backend.scanProgress = { read: 400, total: 1284 };
+  await page.getByRole("button", { name: "Scan again" }).click();
+  await expect(progress).toContainText("Reading contacts: 400 of 1,284");
+  finish();
+  await expect(progress).toHaveCount(0);
+});
+
+test("a clean-up batch is undone with a count, in History and on the Clean up page", async ({ page }) => {
+  backend.cleanupActions = [{ id: "batch-1", kind: "mergeBatch", at: "2026-10-03T12:20:00.000Z", title: "3", contacts: 6 }];
+  backend.cleanupUndoRequests = 3;
+  let release!: () => void;
+  backend.cleanupUndoGate = { after: 2, promise: new Promise<void>((resolve) => (release = resolve)) };
+  page.removeAllListeners("dialog");
+  // The History entry still asks with the browser's own question (not part of this issue).
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.goto("/app/history");
+  const row = page.getByTestId("cleanup-history").getByRole("row", { name: /Merged 3 groups/ });
+  await row.getByRole("button", { name: "Undo" }).click();
+  // The first request took one group; the second is still running.
+  await expect(row.getByRole("button", { name: "Undoing: 1 of 3 groups" })).toBeDisabled();
+  await screenshot(page, "58-history-undo-count", { fullPage: false });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "58-history-undo-count-dark", { fullPage: false });
+  await page.emulateMedia({ colorScheme: "light" });
+  release();
+  await expect(row.getByText("Undone")).toBeVisible();
+
+  // The Clean up page: five groups merged, then undone five requests.
+  backend.cleanupUndoRequests = 5;
+  backend.cleanupActions = [];
+  backend.cleanupUndoCalls = {};
+  backend.cleanupScan = sampleScan();
+  let releaseAgain!: () => void;
+  backend.cleanupUndoGate = { after: 3, promise: new Promise<void>((resolve) => (releaseAgain = resolve)) };
+  await page.goto("/app/cleanup");
+  await page.getByTestId("duplicates-table").getByTestId("group-g-sara").getByRole("combobox").selectOption({ label: "Sara B." });
+  await page.getByRole("button", { name: "Merge the 5 likely…" }).click();
+  await page.getByTestId("merge-preview").getByRole("button", { name: "Merge 5 groups" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Merge done: 5 groups merged" })).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  const progress = page.getByTestId("wait-progress");
+  await expect(progress).toContainText("Undoing: 2 of 5 groups");
+  await screenshot(page, "59-cleanup-undo-count");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "59-cleanup-undo-count-dark");
+  releaseAgain();
+  await expect(page.getByText("Merges undone.")).toBeVisible();
+  await expect(progress).toHaveCount(0);
+});
+
+test("desktop: a finished sync with the window out of focus sends a system notification; the web page doesn't", async ({ page }) => {
+  await page.addInitScript(() => {
+    const sent: { title: string; body?: string }[] = [];
+    (window as unknown as { sent: typeof sent }).sent = sent;
+    class FakeNotification {
+      static permission = "granted";
+      onclick: unknown;
+      constructor(title: string, options?: { body?: string }) {
+        sent.push({ title, body: options?.body });
+      }
+    }
+    Object.assign(window, { Notification: FakeNotification });
+    // The window is minimised or behind another one.
+    document.hasFocus = () => false;
+  });
+  const sent = () => page.evaluate(() => (window as unknown as { sent: unknown[] }).sent);
+
+  // The web page: nothing to notify, its page is the place to look.
+  await page.goto("/app");
+  await page.getByTestId("sync-now").click();
+  await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
+  await backend.send(EventType.SyncProgress, { progress: 100, syncCount: 3, totalContacts: 10, checked: 10, counters: counters({ added: 3, queued: 2 }), runId: "run-1" });
+  await expect(page).toHaveURL(/step=review$/);
+  expect(await sent()).toEqual([]);
+
+  // The desktop app.
+  Object.assign(backend.status, { desktop: true, setupDone: true, googleConfigured: true });
+  await page.goto("/app");
+  await page.getByTestId("sync-now").click();
+  await expect.poll(() => backend.count("/api/init_sync")).toBe(2);
+  await backend.send(EventType.SyncProgress, { progress: 10, syncCount: 0, totalContacts: 10, checked: 1, phase: "photos", counters: counters({}) });
+  await expect(page.getByTestId("keep-open")).toHaveText("Closing the app stops the sync; minimising it doesn't. A notification tells you when it ends.");
+  await backend.send(EventType.SyncProgress, { progress: 100, syncCount: 3, totalContacts: 10, checked: 10, counters: counters({ added: 3, queued: 2 }), runId: "run-2" });
+  await expect.poll(sent).toEqual([{ title: "Sync finished", body: "3 photos applied · 2 in review" }]);
+});

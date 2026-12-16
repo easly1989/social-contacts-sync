@@ -15,6 +15,7 @@ import { number } from "../../format";
 import { socialLogins } from "../../loginSearch";
 import { loadReviewCount, reviewCount } from "../../reviewState";
 import { undoing } from "../../bulkState";
+import { runUndo } from "../../runUndo";
 import { run, running } from "../../runState";
 import { signInAgainIfNeeded } from "../../signInAgain";
 import { notify, notifyError } from "../../toasts";
@@ -117,7 +118,7 @@ watch(
 );
 
 // Review writes the address book in bulk, or an undo of it runs: a sync would work from older photos (issue #118).
-const blocked = computed(() => Boolean(overview.value?.bulk?.running) || Boolean(undoing.value));
+const blocked = computed(() => Boolean(overview.value?.bulk?.running) || Boolean(undoing.value) || Boolean(runUndo.value));
 const count = (key: Step) => (key === "review" ? overview.value?.suggestions.length : undefined);
 const runLabel = computed(() => (running.value ? `${Math.floor(run.progress)}%` : ""));
 const menuOpen = ref(false);
