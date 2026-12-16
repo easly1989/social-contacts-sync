@@ -25,8 +25,7 @@ const people: Person[] = [
   { resourceName: "people/e", metadata: meta("2025-01-01T10:00:00Z"), names: [{ displayName: "Maria Esposito" }], phoneNumbers: [{ value: "+39 340 221 6527" }] },
 ];
 
-async function start(t: { after(fn: () => void): void }, sessionId: string, book: Person[] = people) {
-  const google = new FakeContacts(book, { "people/b": "QkJC" });
+async function start(t: { after(fn: () => void): void }, sessionId: string, book: Person[] = people, google = new FakeContacts(book, { "people/b": "QkJC" })) {
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -221,12 +220,39 @@ test("a request holds about 40 contacts; a big batch is undone a few groups a re
 
   // 20 contacts an undo request: 10 groups, then the other 10.
   const undo = `/cleanup/actions/${first.json.actionId}/undo`;
-  assert.deepEqual(await call("POST", undo, {}), { status: 200, json: { ok: true, remaining: 10 } });
+  assert.deepEqual(await call("POST", undo, {}), { status: 200, json: { ok: true, remaining: 10, total: 20 } });
   assert.equal(google.people.size, 40);
   assert.equal((await call("GET", "/cleanup/actions")).json[0].undone, undefined);
   assert.deepEqual(await call("POST", undo, {}), { status: 200, json: { ok: true } });
   assert.equal(google.people.size, 50);
   assert.equal((await call("GET", "/cleanup/actions")).json[0].undone, true);
+});
+
+test("a running scan reports how many contacts it has read", async (t) => {
+  withEnv({ SCS_DESKTOP: undefined }, t);
+  // Google answers in pages: the first one is in, the second is on its way.
+  let reachSecondPage!: () => void;
+  const secondPage = new Promise<void>((resolve) => (reachSecondPage = resolve));
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  class Paged extends FakeContacts {
+    async list(onPage?: (read: number, total?: number) => void) {
+      onPage?.(2, 6);
+      reachSecondPage();
+      await gate;
+      const all = await super.list();
+      onPage?.(all.length, 6);
+      return all;
+    }
+  }
+  const { call } = await start(t, "web-progress", people, new Paged(people));
+  assert.equal((await call("GET", "/cleanup/scan/progress")).json, null);
+  const scanning = call("POST", "/cleanup/scan", { region: "IT" });
+  await secondPage;
+  assert.deepEqual((await call("GET", "/cleanup/scan/progress")).json, { read: 2, total: 6 });
+  release();
+  assert.equal((await scanning).status, 200);
+  assert.equal((await call("GET", "/cleanup/scan/progress")).json, null);
 });
 
 test("a group bigger than the cap is merged on its own", async (t) => {

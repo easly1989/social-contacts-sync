@@ -43,7 +43,8 @@ export function updateHeader(person: Person): Person {
 }
 
 export interface ContactsApi {
-  list(): Promise<Person[]>;
+  /** `onPage`: after each page, the contacts read so far and Google's total, when it gives one. */
+  list(onPage?: (read: number, total?: number) => void): Promise<Person[]>;
   get(resourceName: string): Promise<Person>;
   update(resourceName: string, person: Person, fields: readonly string[]): Promise<Person>;
   create(person: Person): Promise<Person>;
@@ -103,12 +104,13 @@ export function peopleContactsApi(auth: OAuth2Client): ContactsApi {
   const client = peopleApi({ version: "v1", auth });
   const people = client.people;
   return {
-    async list() {
+    async list(onPage) {
       const all: Person[] = [];
       let pageToken: string | undefined;
       do {
         const res = await people.connections.list({ resourceName: "people/me", pageSize: 1000, personFields, pageToken });
         all.push(...(res.data.connections ?? []));
+        onPage?.(all.length, res.data.totalItems ?? undefined);
         pageToken = res.data.nextPageToken ?? undefined;
       } while (pageToken);
       return all;

@@ -343,6 +343,12 @@ export interface CleanupScan {
   markedShared?: string[];
 }
 
+/** GET /api/cleanup/scan/progress while a scan runs: contacts read so far, out of Google's total once it is known. */
+export interface ScanProgress {
+  read: number;
+  total?: number;
+}
+
 export interface CleanupSummary {
   scannedAt?: string;
   totalContacts?: number;
