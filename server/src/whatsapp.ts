@@ -11,7 +11,7 @@ import { Base64 } from "./types";
 import { EventType } from "../../interfaces/api";
 import { deleteFromCache, getFromCache, setInCache } from "./cache";
 import { desktopMode } from "./desktop";
-import { whatsappDataPath } from "./desktopSession";
+import { hasSavedWhatsAppSession, resetWhatsAppSession, whatsappDataPath } from "./desktopSession";
 import { verifyPurchaseWAId } from "./payments";
 import { toE164Digits } from "./phone";
 
@@ -32,7 +32,25 @@ const clientOptions = {
   } as RemoteWebCacheOptions,
 };
 
-export function initWhatsApp(id: string): Client {
+/**
+ * WhatsApp Web loaded but never reached a state: with a saved link this is what
+ * a link the phone has dropped looks like (after a long pause, say), not a network error.
+ */
+export function isStartTimeout(e: unknown): boolean {
+  return e === "auth timeout" || (e instanceof Error && e.name === "TimeoutError");
+}
+
+async function whatsappReachable(): Promise<boolean> {
+  try {
+    await fetch("https://web.whatsapp.com/", { method: "HEAD", signal: AbortSignal.timeout(5000) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `startOver`: a link that times out is deleted once and started again, so the page gets a QR code instead of waiting for ever. */
+export function initWhatsApp(id: string, startOver = true): Client {
   // The desktop app keeps the linked-device session between runs.
   const dataPath = whatsappDataPath();
   const client = new Client({ ...clientOptions, ...(dataPath ? { authStrategy: new LocalAuth({ dataPath }) } : {}) });
@@ -84,9 +102,17 @@ export function initWhatsApp(id: string): Client {
 
   client.on("auth_failure", (msg) => { });
 
-  client.initialize().catch((e: unknown) => {
+  client.initialize().catch(async (e: unknown) => {
     // E.g. no usable browser: tell the page instead of leaving it waiting.
     console.error("WhatsApp Web failed to start:", e);
+    // Offline is not a dropped link: keep the saved one then.
+    if (startOver && isStartTimeout(e) && hasSavedWhatsAppSession() && getFromCache(id, "whatsapp") === client && (await whatsappReachable())) {
+      // The browser must be gone before its profile folder can be deleted.
+      await Promise.race([client.destroy().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5000).unref?.())]);
+      resetWhatsAppSession();
+      setInCache(id, "whatsapp", initWhatsApp(id, false));
+      return;
+    }
     if (getFromCache(id, "whatsapp") === client) deleteFromCache(id, "whatsapp");
     deleteFromCache(id, "whatsapp_qr");
     sendEvent(getFromCache(id, "ws"), EventType.WhatsAppError, e instanceof Error ? e.message : String(e));
