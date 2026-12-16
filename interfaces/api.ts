@@ -362,12 +362,39 @@ export interface MergeRequest {
   addresses: string[];
 }
 
+/** POST /api/cleanup/merge_batch: duplicate groups merged with the default choices (issue #120). */
+export interface MergeBatchRequest {
+  groups: { groupId: string; keepId: string }[];
+  /** Only count what would change. */
+  dryRun?: boolean;
+}
+
+export interface MergeBatchPreview {
+  groups: number;
+  /** Contacts deleted. */
+  removed: number;
+  /** Values of name, company, birthday and photo that a removed contact had and the kept one doesn't. */
+  fieldsLost: number;
+  /** The groups that lose something. */
+  lost: { groupId: string; fields: number }[];
+}
+
+export interface MergeBatchResult {
+  /** Missing when every group was skipped. */
+  actionId?: string;
+  merged: number;
+  removed: number;
+  /** Groups not merged, e.g. "changed_since_scan". */
+  skipped: { groupId: string; error: string }[];
+  summary: CleanupSummary;
+}
+
 export interface CleanupActionSummary {
   id: string;
-  /** Merge duplicates, keep a shared number on one contact, add country codes, delete contacts. */
-  kind: "merge" | "keepNumber" | "countryCodes" | "delete";
+  /** Merge duplicates, merge many groups in one batch, keep a shared number on one contact, add country codes, delete contacts. */
+  kind: "merge" | "mergeBatch" | "keepNumber" | "countryCodes" | "delete";
   at: string;
-  /** The merged contact's name, the kept number's owner, the number of fixed numbers, the deleted contact's name. */
+  /** The merged contact's name, the number of merged groups, the kept number's owner, the number of fixed numbers, the deleted contact's name. */
   title: string;
   contacts: number;
   /** keepNumber: the number. */

@@ -13,7 +13,8 @@ import { CleanupContact, DuplicateGroup, MergeRequest } from "../../../../interf
 // value per row (radio) or combined lists (checkboxes).
 // The Contacts page (issue #55) merges contacts the user picked: `mergeWith`
 // sends the request there, and `intro` replaces the "why they match" line.
-const props = defineProps<{ group: DuplicateGroup; contacts: Record<string, CleanupContact>; mergeWith?: (request: MergeRequest) => Promise<string>; intro?: string }>();
+// The duplicates table (issue #120) can choose the contact to keep: `keep`, else the first.
+const props = defineProps<{ group: DuplicateGroup; contacts: Record<string, CleanupContact>; keep?: string; mergeWith?: (request: MergeRequest) => Promise<string>; intro?: string }>();
 const emit = defineEmits<{ merged: [actionId: string]; notDuplicates: []; skip: [] }>();
 const { locale, t } = useI18n();
 
@@ -21,7 +22,7 @@ type Single = "name" | "photo" | "company" | "birthday";
 type Multi = "phones" | "emails" | "addresses";
 
 const people = computed(() => props.group.contactIds.map((id) => props.contacts[id]).filter(Boolean));
-const keepId = computed(() => props.group.contactIds[0]);
+const keepId = computed(() => props.keep ?? props.group.contactIds[0]);
 
 const has: Record<Single | Multi, (c: CleanupContact) => boolean> = {
   name: (c) => Boolean(c.name),
@@ -49,7 +50,7 @@ function reset(): void {
   multi.value = { phones: people.value.filter(has.phones).map((c) => c.id), emails: people.value.filter(has.emails).map((c) => c.id), addresses: people.value.filter(has.addresses).map((c) => c.id) };
   error.value = undefined;
 }
-watch(() => props.group.id, reset, { immediate: true });
+watch(() => [props.group.id, keepId.value], reset, { immediate: true });
 
 function toggle(row: Multi, id: string, on: boolean): void {
   multi.value[row] = on ? [...multi.value[row], id] : multi.value[row].filter((x) => x !== id);
@@ -101,7 +102,7 @@ async function merge(): Promise<void> {
         <h2 class="text-xl font-bold">{{ contacts[keepId]?.name ?? $t("cleanup.noName") }}</h2>
         <p class="mt-1 text-sm text-base-content/60">{{ shared }} {{ $t("cleanup.pick") }}</p>
       </div>
-      <span v-if="!mergeWith" class="badge badge-soft" :class="likely ? 'badge-warning' : 'badge-ghost'">{{ $t(likely ? "cleanup.likely" : "cleanup.possible") }}</span>
+      <span v-if="!mergeWith" class="badge badge-soft" :class="likely ? 'badge-success' : 'badge-warning'">{{ $t(likely ? "cleanup.likely" : "cleanup.possible") }}</span>
     </div>
 
     <div class="mt-5 overflow-x-auto">
@@ -115,7 +116,7 @@ async function merge(): Promise<void> {
                 <span>
                   {{ $t("cleanup.contact", { letter: String.fromCharCode(65 + i) }) }}
                   <template v-if="c.updatedAt"> · {{ $t("cleanup.edited", { when: relativeTime(c.updatedAt, locale) }) }}</template>
-                  <span v-if="i === 0" class="block text-xs font-normal text-base-content/50">{{ $t("cleanup.kept") }}</span>
+                  <span v-if="c.id === keepId" class="block text-xs font-normal text-base-content/50">{{ $t("cleanup.kept") }}</span>
                 </span>
               </div>
             </th>
@@ -173,7 +174,7 @@ async function merge(): Promise<void> {
     <div class="mt-5 flex flex-wrap items-center gap-2 border-t border-base-300 pt-5">
       <p class="flex min-w-[14rem] flex-1 items-start gap-2 text-xs text-base-content/60"><ShieldCheck class="size-4 shrink-0 text-success" />{{ $t("cleanup.backupNote") }}</p>
       <button v-if="!mergeWith" type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="emit('notDuplicates')">{{ $t("cleanup.notDuplicates") }}</button>
-      <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="emit('skip')">{{ mergeWith ? $t("common.cancel") : $t("cleanup.skip") }}</button>
+      <button type="button" class="btn btn-ghost btn-sm" :disabled="busy" @click="emit('skip')">{{ $t("common.cancel") }}</button>
       <button type="button" class="btn btn-secondary btn-sm" :disabled="busy" @click="merge">
         <span v-if="busy" class="loading loading-spinner loading-xs"></span><GitMerge v-else class="size-4" />{{ busy ? $t("cleanup.merging") : $t("cleanup.merge") }}
       </button>

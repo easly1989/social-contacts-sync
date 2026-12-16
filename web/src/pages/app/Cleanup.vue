@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { ChevronRight, CircleCheck, Copy, Globe, Phone, RefreshCw, Sparkles, TriangleAlert } from "lucide-vue-next";
+import { CircleCheck, Copy, Globe, Phone, RefreshCw, Sparkles, TriangleAlert } from "lucide-vue-next";
 
 import AppShell from "../../components/AppShell.vue";
 import ContactAvatar from "../../components/ContactAvatar.vue";
+import CleanupDialog from "../../components/cleanup/CleanupDialog.vue";
+import DuplicatesTable from "../../components/cleanup/DuplicatesTable.vue";
 import MergePanel from "../../components/cleanup/MergePanel.vue";
+import MergePreview from "../../components/cleanup/MergePreview.vue";
 import SharedNumberCard from "../../components/cleanup/SharedNumberCard.vue";
-import { api, withGoogleDetail } from "../../api";
+import { api, ApiError, withGoogleDetail } from "../../api";
 import { browserRegion, cleanupSummary } from "../../cleanupState";
 import { number, relativeTime } from "../../format";
-import { CleanupScan, DuplicateGroup, MissingCountryCode } from "../../../../interfaces/api";
+import { CleanupScan, MergeBatchResult, MissingCountryCode } from "../../../../interfaces/api";
 
 // Mockup 4 in issue #8 (issues #28 and #30).
 type Tab = "duplicates" | "shared" | "missing";
@@ -19,13 +22,16 @@ const scan = ref<CleanupScan | null>();
 const scanning = ref(false);
 const scanError = ref(false);
 const tab = ref<Tab>("duplicates");
-const selectedId = ref<string>();
-/** The last change, with undo: a merge, a kept number or fixed country codes. */
+/** The group open in the merge table, and the contact the duplicates table chose to keep. */
+const reviewing = ref<{ groupId: string; keepId: string }>();
+/** The groups the merge preview is about. */
+const batch = ref<{ groupId: string; keepId: string }[]>();
+/** The last change, with undo: a merge, many merges, a kept number or fixed country codes. */
 const done = ref<{ message: string; undoneMessage: string; actionId: string; undone?: boolean; undoing?: boolean }>();
 const busy = ref(false);
 const actionError = ref<string>();
 
-const selected = computed(() => scan.value?.duplicates.find((g) => g.id === selectedId.value) ?? scan.value?.duplicates[0]);
+const reviewed = computed(() => scan.value?.duplicates.find((g) => g.id === reviewing.value?.groupId));
 const tabs = computed(() => [
   { id: "duplicates" as const, icon: Copy, count: scan.value?.duplicates.length ?? 0 },
   { id: "shared" as const, icon: Phone, count: scan.value?.sharedNumbers.length ?? 0 },
@@ -44,7 +50,7 @@ async function runScan(): Promise<void> {
   scanError.value = false;
   try {
     scan.value = await api.scan(browserRegion());
-    selectedId.value = undefined;
+    reviewing.value = undefined;
     done.value = undefined;
     syncSummary();
   } catch {
@@ -53,23 +59,38 @@ async function runScan(): Promise<void> {
   scanning.value = false;
 }
 
-function reasonText(group: DuplicateGroup): string {
-  const what = group.reasons.map((r) => t(`cleanup.reasons.${r}`));
-  return t("cleanup.same", { what: new Intl.ListFormat(locale.value, { type: "conjunction" }).format(what) });
-}
-
-function removeSelected(): void {
-  const list = scan.value!.duplicates;
-  const index = list.findIndex((g) => g.id === selected.value?.id);
-  list.splice(index, 1);
-  selectedId.value = list[Math.min(index, list.length - 1)]?.id;
+function removeGroups(ids: string[]): void {
+  scan.value!.duplicates = scan.value!.duplicates.filter((g) => !ids.includes(g.id));
   syncSummary();
 }
 
 function onMerged(actionId: string): void {
-  const name = scan.value!.contacts[selected.value!.contactIds[0]]?.name ?? t("cleanup.noName");
+  const name = scan.value!.contacts[reviewing.value!.keepId]?.name ?? t("cleanup.noName");
   done.value = { message: t("cleanup.merged", { name }), undoneMessage: t("cleanup.undone", { name }), actionId };
-  removeSelected();
+  removeGroups([reviewing.value!.groupId]);
+  reviewing.value = undefined;
+}
+
+/** The server's scan after a batch: it dropped the merged groups and the contacts they deleted. */
+async function onBatchMerged(result: MergeBatchResult): Promise<void> {
+  batch.value = undefined;
+  if (result.actionId) done.value = { message: t("cleanup.batchMerged", { groups: t("cleanup.previewGroups", result.merged), contacts: t("cleanup.previewRemoved", result.removed) }), undoneMessage: t("cleanup.batchUndone"), actionId: result.actionId };
+  actionError.value = result.skipped.length ? t("cleanup.batchSkipped", result.skipped.length) : undefined;
+  await refreshScan();
+}
+
+async function onBatchFailed(e: unknown): Promise<void> {
+  batch.value = undefined;
+  const actionId = e instanceof ApiError && typeof e.body?.actionId === "string" ? e.body.actionId : undefined;
+  actionError.value = withGoogleDetail(t("cleanup.batchError"), e);
+  if (actionId) done.value = { message: t("cleanup.batchPartial"), undoneMessage: t("cleanup.batchUndone"), actionId };
+  await refreshScan();
+}
+
+async function refreshScan(): Promise<void> {
+  const fresh = (await api.cleanup().catch(() => undefined))?.scan;
+  if (fresh) scan.value = fresh;
+  syncSummary();
 }
 
 /** Runs a change, then removes what it fixed from the page. */
@@ -111,7 +132,7 @@ const mergeNumber = (e164: string) =>
     const { group } = await api.groupFromNumber(e164);
     scan.value!.sharedNumbers = scan.value!.sharedNumbers.filter((s) => s.e164 !== e164);
     scan.value!.duplicates = [group, ...scan.value!.duplicates.filter((g) => g.id !== group.id)];
-    selectedId.value = group.id;
+    reviewing.value = { groupId: group.id, keepId: group.contactIds[0] };
     tab.value = "duplicates";
   });
 
@@ -149,16 +170,27 @@ const fixCountryCodes = () =>
     done.value = { message: t("cleanup.fixed", fixed), undoneMessage: t("cleanup.undoneChange"), actionId };
   });
 
+// One group in the merge table.
 async function notDuplicates(): Promise<void> {
-  await api.notDuplicates(selected.value!.id).catch(() => undefined);
-  removeSelected();
+  await api.notDuplicates(reviewing.value!.groupId).catch(() => undefined);
+  removeGroups([reviewing.value!.groupId]);
+  reviewing.value = undefined;
 }
 
-function skip(): void {
-  const list = scan.value!.duplicates;
-  const index = list.findIndex((g) => g.id === selected.value?.id);
-  selectedId.value = list[(index + 1) % list.length]?.id;
-}
+// Many groups, from the duplicates table.
+const notDuplicatesMany = (groupIds: string[]) =>
+  act(async () => {
+    await api.notDuplicatesMany(groupIds);
+    removeGroups(groupIds);
+  });
+
+const markGroupsShared = (groupIds: string[]) =>
+  act(async () => {
+    const { marked, removed } = await api.markGroupsShared(groupIds);
+    removeGroups(removed);
+    scan.value!.markedShared = [...new Set([...(scan.value!.markedShared ?? []), ...marked])];
+    scan.value!.sharedNumbers = scan.value!.sharedNumbers.filter((s) => !marked.includes(s.e164));
+  });
 
 async function undoDone(): Promise<void> {
   const m = done.value!;
@@ -230,29 +262,15 @@ onMounted(async () => {
 
       <!-- Duplicates -->
       <div v-if="tab === 'duplicates'" class="mt-5">
-        <div v-if="scan.duplicates.length" class="grid gap-5 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
-          <ul class="max-h-[34rem] space-y-1 overflow-y-auto rounded-box border border-base-300 bg-base-100 p-2" :aria-label="$t('cleanup.tabs.duplicates')">
-            <li v-for="group in scan.duplicates" :key="group.id">
-              <button
-                type="button"
-                class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left"
-                :class="group.id === selected?.id ? 'bg-primary/10' : 'hover:bg-base-200'"
-                :aria-current="group.id === selected?.id ? 'true' : undefined"
-                @click="selectedId = group.id"
-              >
-                <span class="flex -space-x-3">
-                  <ContactAvatar v-for="id in group.contactIds.slice(0, 2)" :key="id" :name="scan.contacts[id]?.name" :photo-url="scan.contacts[id]?.photoUrl" />
-                </span>
-                <span class="min-w-0 flex-1">
-                  <span class="block truncate font-medium">{{ scan.contacts[group.contactIds[0]]?.name ?? $t("cleanup.noName") }}</span>
-                  <span class="block truncate text-xs text-base-content/60">{{ reasonText(group) }}<template v-if="group.contactIds.length > 2"> · {{ $t("cleanup.contacts", { count: group.contactIds.length }) }}</template></span>
-                </span>
-                <ChevronRight v-if="group.id === selected?.id" class="size-4 text-primary" />
-              </button>
-            </li>
-          </ul>
-          <MergePanel v-if="selected" :group="selected" :contacts="scan.contacts" @merged="onMerged" @not-duplicates="notDuplicates" @skip="skip" />
-        </div>
+        <DuplicatesTable
+          v-if="scan.duplicates.length"
+          :scan="scan"
+          :busy="busy"
+          @review="(groupId, keepId) => (reviewing = { groupId, keepId })"
+          @merge="(groups) => (batch = groups)"
+          @not-duplicates="notDuplicatesMany"
+          @mark-shared="markGroupsShared"
+        />
         <p v-else class="rounded-box border border-base-300 bg-base-100 py-12 text-center text-sm text-base-content/60">{{ $t("cleanup.noDuplicates") }}</p>
       </div>
 
@@ -327,5 +345,9 @@ onMounted(async () => {
         </section>
       </div>
     </template>
+    <CleanupDialog v-if="reviewed" wide labelledby="merge-panel-title" @close="reviewing = undefined">
+      <MergePanel :group="reviewed" :contacts="scan!.contacts" :keep="reviewing!.keepId" @merged="onMerged" @not-duplicates="notDuplicates" @skip="reviewing = undefined" />
+    </CleanupDialog>
+    <MergePreview v-if="batch && scan" :groups="batch" :scan="scan" @close="batch = undefined" @merged="onBatchMerged" @failed="onBatchFailed" />
   </AppShell>
 </template>

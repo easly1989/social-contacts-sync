@@ -4,6 +4,7 @@ import path from "path";
 import { CleanupActionSummary, CleanupScan } from "../../../interfaces/api";
 import { getFromCache, setInCache } from "../cache";
 import { Base64 } from "../types";
+import { MergeBatchBackup } from "./batch";
 import { EditBackup } from "./edits";
 import { MergeBackup } from "./merge";
 
@@ -20,6 +21,7 @@ const memoryActionsPerSession = 20;
 export type CleanupAction =
   | (CleanupActionSummary & { kind: "merge"; backup: MergeBackup })
   | (CleanupActionSummary & { kind: "delete"; backup: MergeBackup })
+  | (CleanupActionSummary & { kind: "mergeBatch"; backup: MergeBatchBackup })
   | (CleanupActionSummary & { kind: "keepNumber" | "countryCodes"; backup: EditBackup });
 
 export interface CleanupPrefs {
@@ -80,14 +82,17 @@ export function saveAction(sessionId: string, action: CleanupAction): void {
   }
   const actionDir = path.join(dir, action.id);
   fs.mkdirSync(actionDir, { recursive: true });
-  let stored: unknown = action;
-  if (action.kind === "merge" || action.kind === "delete") {
-    action.backup.photos.forEach((photo, i) => {
-      const file = path.join(actionDir, `photo-${i}.jpg`);
+  // The photos of a merge backup are files next to the action; a batch has one backup per group.
+  const withoutPhotos = (backup: MergeBackup, name: (i: number) => string): MergeBackup => {
+    backup.photos.forEach((photo, i) => {
+      const file = path.join(actionDir, name(i));
       if (photo && !fs.existsSync(file)) fs.writeFileSync(file, Buffer.from(photo, "base64"));
     });
-    stored = { ...action, backup: { ...action.backup, photos: action.backup.photos.map((p) => (p ? true : null)) } };
-  }
+    return { ...backup, photos: backup.photos.map((p) => (p ? true : null)) as unknown as MergeBackup["photos"] };
+  };
+  let stored: unknown = action;
+  if (action.kind === "merge" || action.kind === "delete") stored = { ...action, backup: withoutPhotos(action.backup, (i) => `photo-${i}.jpg`) };
+  else if (action.kind === "mergeBatch") stored = { ...action, backup: { merges: action.backup.merges.map((m, g) => withoutPhotos(m, (i) => `photo-${g}-${i}.jpg`)) } };
   fs.writeFileSync(path.join(actionDir, "action.json"), JSON.stringify(stored));
   prune(dir);
 }
@@ -98,10 +103,11 @@ export function getAction(sessionId: string, id: string): CleanupAction | undefi
   if (!/^[\w.-]+$/.test(id)) return undefined;
   try {
     const stored = JSON.parse(fs.readFileSync(path.join(dir, id, "action.json"), "utf8"));
-    if (stored.kind !== "merge" && stored.kind !== "delete") return stored;
-    stored.backup.photos = stored.backup.photos.map((has: boolean | null, i: number): Base64 | null =>
-      has ? fs.readFileSync(path.join(dir, id, `photo-${i}.jpg`)).toString("base64") : null
-    );
+    const withPhotos = (backup: MergeBackup, name: (i: number) => string) => {
+      backup.photos = backup.photos.map((has: unknown, i: number): Base64 | null => (has ? fs.readFileSync(path.join(dir, id, name(i))).toString("base64") : null));
+    };
+    if (stored.kind === "merge" || stored.kind === "delete") withPhotos(stored.backup, (i) => `photo-${i}.jpg`);
+    else if (stored.kind === "mergeBatch") (stored.backup.merges as MergeBackup[]).forEach((m, g) => withPhotos(m, (i) => `photo-${g}-${i}.jpg`));
     return stored;
   } catch {
     return undefined;
