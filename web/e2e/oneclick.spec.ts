@@ -242,3 +242,38 @@ test("settings saved before the chips still load, with the options where they mo
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   expect([query().get("fill_missing"), query().get("update_pinned")]).toEqual(["false", "false"]);
 });
+
+// The Sync page asked for the status and has no answer yet, as on a slow connection. The router asks first, on every
+// navigation, and gets its answer; the answer to the page's own request is held.
+async function openSyncWithStatusHeld(page: import("@playwright/test").Page): Promise<() => void> {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.goto("/app");
+  await expect(page.getByTestId("sync-now")).toBeEnabled();
+  let asked = 0;
+  await page.route("**/api/status", async (route) => {
+    if (asked++ > 0) await gate;
+    await route.fallback();
+  });
+  await page.getByRole("link", { name: "Sync", exact: true }).first().click();
+  await expect(page.getByTestId("run-start")).toBeVisible();
+  return release;
+}
+
+test("no source is said to be skipped before the status is known, nor when WhatsApp is linked", async ({ page }) => {
+  const release = await openSyncWithStatusHeld(page);
+  await expect(page.getByTestId("sync-skipped")).toHaveCount(0);
+  release();
+  await expect(page.getByTestId("sync-settings")).toBeVisible();
+  await expect(page.getByTestId("sync-skipped")).toHaveCount(0);
+});
+
+test("Sync now stays disabled until the status has loaded, so no linked source is dropped", async ({ page }) => {
+  const release = await openSyncWithStatusHeld(page);
+  await expect(page.getByTestId("run-start")).toBeDisabled();
+  release();
+  await expect(page.getByTestId("run-start")).toBeEnabled();
+  await page.getByTestId("run-start").click();
+  await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
+  expect(query().get("sources")).toContain("whatsapp");
+});

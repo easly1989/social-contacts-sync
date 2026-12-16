@@ -37,18 +37,30 @@ const pinned = ref<PinnedProfiles>({});
 // Start waits for it: the LinkedIn notice depends on it.
 const pinnedLoaded = isDesktop.value ? api.pinnedProfiles().then((p) => void (pinned.value = p), () => undefined) : Promise.resolve();
 let gone = false;
+// A busy answer from an earlier visit is not this one's.
+startError.value = undefined;
+// Made here, in the component's scope, so it stops with it; the start waits for it.
+let pageReady!: () => void;
+const pageLoaded = new Promise<void>((resolve) => (pageReady = resolve));
+watch(() => props.loaded, (ready) => ready && pageReady(), { immediate: true });
 onBeforeUnmount(() => {
   gone = true;
+  pageReady();
   startError.value = undefined;
 });
 onMounted(async () => {
   void refreshLogins();
-  [status.value, stats.value, linked.value] = await Promise.all([api.status(), api.stats().catch(() => undefined), api.linkedNetworks().catch(() => undefined)]);
+  try {
+    [status.value, stats.value, linked.value] = await Promise.all([api.status(), api.stats().catch(() => undefined), api.linkedNetworks().catch(() => undefined)]);
+  } catch {
+    // The page shows its own load error; no status means no start.
+  }
   // "Sync now" on the Dashboard comes here and starts with the saved settings (issue #119).
-  if (!route.query.start) return;
+  if (!route.query.start || gone) return;
+  // Always taken off the address, so a reload never starts a sync.
   await router.replace({ query: { step: "run" } });
-  if (!props.loaded) await new Promise<void>((resolve) => watch(() => props.loaded, (ready) => ready && resolve(), { immediate: true }));
-  if (gone || running.value || props.blocked || !selected.value.length) return;
+  await pageLoaded;
+  if (gone || !status.value || running.value || props.blocked || !selected.value.length) return;
   // The result of an earlier sync stays until it is closed: a new one starts from the options.
   if (run.started) resetRun();
   void start();
@@ -161,7 +173,7 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
     <section class="rounded-box border border-base-300 bg-base-100 p-6" data-testid="sync-now">
       <div class="flex flex-wrap items-center gap-4">
         <p class="min-w-[14rem] flex-1 text-sm text-base-content/70">{{ $t("syncNow.lead") }}</p>
-        <button type="button" class="btn btn-primary btn-lg max-sm:w-full" :disabled="!selected.length || blocked || starting" data-testid="run-start" @click="start"><Play class="size-5" />{{ $t("dashboard.syncNow") }}</button>
+        <button type="button" class="btn btn-primary btn-lg max-sm:w-full" :disabled="!status || !selected.length || blocked || starting" data-testid="run-start" @click="start"><Play class="size-5" />{{ $t("dashboard.syncNow") }}</button>
       </div>
       <SyncSkipped :status="status" :linked="linked" />
       <div v-if="startError" role="alert" class="alert alert-error alert-soft mt-3" data-testid="start-error"><CircleAlert class="size-5" /><span>{{ startError }}</span></div>

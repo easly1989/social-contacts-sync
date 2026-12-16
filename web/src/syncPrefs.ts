@@ -77,11 +77,11 @@ export function sourceUsable(key: SourceKey, status?: SessionStatus, linked?: Li
 export const selectedSources = (status?: SessionStatus, linked?: LinkedNetworks): SourceKey[] =>
   syncPrefs.value.order.filter((key) => syncPrefs.value.enabled.includes(key) && sourceUsable(key, status, linked));
 
-/** Saved as on, but not linked yet: the sync leaves it out and says so (WhatsApp, or Telegram where the build has it). */
+/** Saved as on, but not linked yet: the sync leaves it out and says so (WhatsApp, or Telegram where the build has it). Nothing is known before the status is loaded. */
 export const unlinkedSources = (status?: SessionStatus, linked?: LinkedNetworks): SourceKey[] =>
-  syncPrefs.value.order.filter(
-    (key) => syncPrefs.value.enabled.includes(key) && (key === "whatsapp" || (key === "telegram" && status?.telegramAvailable)) && !sourceUsable(key, status, linked)
-  );
+  !status
+    ? []
+    : syncPrefs.value.order.filter((key) => syncPrefs.value.enabled.includes(key) && (key === "whatsapp" || (key === "telegram" && status.telegramAvailable)) && !sourceUsable(key, status, linked));
 
 /** Where a source gets linked. */
 export const connectLink = (key: SourceKey): string => (key === "whatsapp" && !isDesktop.value ? "/whatsapp" : "/app/settings/sources");

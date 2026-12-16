@@ -64,7 +64,11 @@ const busy = computed(
   () => running.value || overview.value?.search.running || overview.value?.bulk?.running || overview.value?.loginSearch?.running || overview.value?.scans?.some((s) => s.running)
 );
 onMounted(() => (poll = window.setInterval(() => busy.value && (step.value !== "run" || overview.value?.bulk?.running) && void load(), 2500)));
-onBeforeUnmount(() => window.clearInterval(poll));
+let leftPage = false;
+onBeforeUnmount(() => {
+  window.clearInterval(poll);
+  leftPage = true;
+});
 // A finished sync leaves new cards.
 watch(
   () => run.runId,
@@ -75,7 +79,8 @@ watch(
     // The inbox opens on what this sync queued, so its list is read first (issue #119).
     await load();
     // Watching it end, the person lands on what is left to decide.
-    if (!watching || step.value !== "run") return;
+    // Not after the person left the page while the list was read.
+    if (leftPage || !watching || step.value !== "run") return;
     notify(t("dashboard.syncResult", { applied: run.counters.added + run.counters.replaced, queued: run.counters.queued }), { label: t("profiles.open"), run: () => go("review") });
     go("review");
   }

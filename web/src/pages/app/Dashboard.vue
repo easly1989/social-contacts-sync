@@ -122,7 +122,8 @@ async function load(refresh = false): Promise<void> {
 onMounted(() => load());
 
 // One click starts with the saved settings (issue #119); a sync already going is just shown.
-const canSync = computed(() => running.value || selectedSources(status.value, linked.value).length > 0);
+// Before the status is loaded nothing is known about the linked sources: no start yet.
+const canSync = computed(() => running.value || (Boolean(status.value) && selectedSources(status.value, linked.value).length > 0));
 const syncNow = () => router.push({ path: "/app/sync", query: running.value ? { step: "run" } : { step: "run", start: "1" } });
 </script>
 
