@@ -1,4 +1,5 @@
 import { Coverage, LinkedNetworks, PinnedProfiles, ProfileBulkState, ProfileLinked, ProfileLinkRequest, ProfileScanState, ProfileSearchState, ProfilesOverview, SocialNetwork, Contact, ContactInput, ContactLabel, ContactsList, ContactResult, LinkLookup, LoginSearchResult, LoginSearchState, SyncCounters, TelegramState, CleanupActionSummary, CleanupScan, CleanupSummary, DesktopInfo, DuplicateGroup, GoogleAccount, MergeRequest, GoogleStats, RunRecord, RunSummary, SessionStatus, UpdateCheck } from "../../interfaces/api";
+import { MergeBatchPreview, MergeBatchResult } from "../../interfaces/api";
 
 // Small typed wrappers around the server API.
 
@@ -71,6 +72,10 @@ export const api = {
   cleanupSummary: () => get<CleanupSummary>("/api/cleanup/summary"),
   scan: (region?: string) => post<CleanupScan>("/api/cleanup/scan", { region }),
   notDuplicates: (groupId: string) => post<CleanupSummary>("/api/cleanup/ignore", { groupId }),
+  notDuplicatesMany: (groupIds: string[]) => post<CleanupSummary>("/api/cleanup/ignore", { groupIds }),
+  markGroupsShared: (groupIds: string[]) => post<{ marked: string[]; removed: string[]; summary: CleanupSummary }>("/api/cleanup/mark_shared_groups", { groupIds }),
+  mergePreview: (groups: { groupId: string; keepId: string }[]) => post<MergeBatchPreview>("/api/cleanup/merge_batch", { groups, dryRun: true }),
+  mergeBatch: (groups: { groupId: string; keepId: string }[], actionId?: string) => post<MergeBatchResult>("/api/cleanup/merge_batch", { groups, actionId }),
   merge: (request: MergeRequest) => post<{ actionId: string; summary: CleanupSummary }>("/api/cleanup/merge", request),
   keepNumber: (e164: string, contactId: string) => post<{ actionId: string; summary: CleanupSummary }>("/api/cleanup/keep_number", { e164, contactId }),
   markShared: (e164: string, shared = true) => post<CleanupSummary>("/api/cleanup/mark_shared", { e164, shared }),
@@ -78,7 +83,14 @@ export const api = {
   fixCountryCodes: (items: { contactId: string; value: string }[]) =>
     post<{ actionId: string; fixed: number; summary: CleanupSummary }>("/api/cleanup/fix_country_codes", { items }),
   cleanupActions: () => get<CleanupActionSummary[]>("/api/cleanup/actions"),
-  undoCleanup: (id: string) => post(`/api/cleanup/actions/${encodeURIComponent(id)}/undo`),
+  /** A big batch is undone a few groups a request: asks again while the server says groups `remaining`. */
+  undoCleanup: async (id: string, onRemaining?: (remaining: number) => void): Promise<void> => {
+    for (;;) {
+      const { remaining } = await post<{ ok: true; remaining?: number }>(`/api/cleanup/actions/${encodeURIComponent(id)}/undo`);
+      if (!remaining) return;
+      onRemaining?.(remaining);
+    }
+  },
   // Profile links (issue #51).
   /** `linkedin`: whether the desktop app may read LinkedIn with the login (issue #80). */
   linkLookup: (url: string, linkedin: boolean) => post<LinkLookup>("/api/links/lookup", { url, linkedin }),

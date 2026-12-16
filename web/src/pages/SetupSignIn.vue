@@ -59,6 +59,12 @@ watch(() => route.query.connected, refresh);
         <p class="mt-2 text-xs text-base-content/60">{{ $t("setup.signin.expiredTip") }}</p>
       </div>
 
+      <!-- Google let the user untick Contacts on the consent screen: the sign-in was refused. -->
+      <div v-else-if="status?.googleNoContacts && !account" class="mt-6 rounded-box border border-warning/40 bg-warning/10 p-5 text-left text-sm" role="alert" data-testid="signin-no-contacts">
+        <div class="flex items-center gap-2 font-semibold"><TriangleAlert class="size-4 shrink-0 text-warning" />{{ $t("setup.signin.noContactsTitle") }}</div>
+        <p class="mt-1.5 text-base-content/80">{{ $t("setup.signin.noContactsText") }}</p>
+      </div>
+
       <div v-if="account" class="mt-8 flex items-center gap-4 rounded-box border border-success/30 bg-success/5 p-5 text-left" role="status">
         <img v-if="account.photoUrl" :src="account.photoUrl" alt="" class="size-12 rounded-full" referrerpolicy="no-referrer" />
         <div class="flex-1">

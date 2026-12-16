@@ -16,21 +16,26 @@ const { locale, t } = useI18n();
 const runs = ref<RunSummary[]>();
 const actions = ref<CleanupActionSummary[]>([]);
 const undoing = ref<string>();
+/** Groups of a batch still to undo, once the first request is back. */
+const undoLeft = ref<number>();
 
 async function undo(action: CleanupActionSummary): Promise<void> {
   const question =
     action.kind === "merge"
       ? t("history.undoMergeConfirm", { name: action.title })
-      : action.kind === "delete"
-        ? t("history.undoDeleteConfirm", action.contacts)
-        : t("history.undoNumbersConfirm");
+      : action.kind === "mergeBatch"
+        ? t("history.undoBatchConfirm")
+        : action.kind === "delete"
+          ? t("history.undoDeleteConfirm", action.contacts)
+          : t("history.undoNumbersConfirm");
   if (!window.confirm(question)) return;
   undoing.value = action.id;
   try {
-    await api.undoCleanup(action.id);
+    await api.undoCleanup(action.id, (left) => (undoLeft.value = left));
     action.undone = true;
   } finally {
     undoing.value = undefined;
+    undoLeft.value = undefined;
   }
 }
 
@@ -181,11 +186,12 @@ onUnmounted(() => window.clearInterval(poll));
             <td>
               <div class="flex items-center gap-3">
                 <span class="grid size-8 place-items-center rounded-lg bg-base-200 text-secondary">
-                  <GitMerge v-if="action.kind === 'merge'" class="size-4" /><Phone v-else-if="action.kind === 'keepNumber'" class="size-4" /><Trash2 v-else-if="action.kind === 'delete'" class="size-4" /><Globe v-else class="size-4" />
+                  <GitMerge v-if="action.kind === 'merge' || action.kind === 'mergeBatch'" class="size-4" /><Phone v-else-if="action.kind === 'keepNumber'" class="size-4" /><Trash2 v-else-if="action.kind === 'delete'" class="size-4" /><Globe v-else class="size-4" />
                 </span>
                 <div>
                   <div class="font-medium">
                     <template v-if="action.kind === 'merge'">{{ $t("history.merge", { name: action.title }) }}</template>
+                    <template v-else-if="action.kind === 'mergeBatch'">{{ $t("history.mergeBatch", Number(action.title)) }}</template>
                     <template v-else-if="action.kind === 'delete'">{{ action.title ? $t("history.deleted", { name: action.title }) : $t("history.deletedMany", { count: action.contacts }) }}</template>
                     <template v-else-if="action.kind === 'keepNumber'">{{ $t("history.keepNumber", { number: action.number, name: action.title }) }}</template>
                     <template v-else>{{ $t("history.countryCodes", Number(action.title)) }}</template>
@@ -199,7 +205,7 @@ onUnmounted(() => window.clearInterval(poll));
               <span v-else-if="action.incomplete" class="badge badge-warning badge-soft badge-sm">{{ $t("history.incomplete") }}</span>
             </td>
             <td class="text-right">
-              <button v-if="!action.undone" type="button" class="btn btn-ghost btn-xs" :disabled="undoing === action.id" @click="undo(action)">{{ $t("report.undo") }}</button>
+              <button v-if="!action.undone" type="button" class="btn btn-ghost btn-xs" :disabled="undoing === action.id" @click="undo(action)">{{ undoing === action.id && undoLeft ? $t("history.undoingLeft", undoLeft) : $t("report.undo") }}</button>
             </td>
           </tr>
         </tbody>

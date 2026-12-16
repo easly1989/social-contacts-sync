@@ -3,7 +3,7 @@ import path from "path";
 
 import { deleteFromCache, getFromCache, setInCache } from "./cache";
 import { desktopMode } from "./desktop";
-import { OAuth2Client, oauth2ClientFromTokens } from "./gapi";
+import { lacksContactsAccess, OAuth2Client, oauth2ClientFromTokens } from "./gapi";
 import { deleteSecret, readSecret, secretStoreAvailable, writeSecret } from "./secretStore";
 
 /*
@@ -49,8 +49,14 @@ export function setRememberSignIns(sessionId: string, enabled: boolean): void {
 }
 
 export function restoreGoogleAuth(): OAuth2Client | undefined {
-  const tokens = readSecret<{ refresh_token?: string }>(googleTokenFile);
+  const tokens = readSecret<{ refresh_token?: string; scope?: string }>(googleTokenFile);
   if (!tokens?.refresh_token) return undefined;
+  if (lacksContactsAccess(tokens.scope)) {
+    // Saved by a version that kept a sign-in without the Contacts permission: ask again.
+    forgetSavedGoogleAuth();
+    setInCache(desktopSessionId, "google_no_contacts", true);
+    return undefined;
+  }
   const client = oauth2ClientFromTokens(tokens);
   persistGoogleAuth(client);
   return client;
@@ -64,6 +70,7 @@ export function forgetSavedGoogleAuth(): void {
 export async function signOutGoogle(sessionId: string): Promise<void> {
   const client: OAuth2Client | undefined = getFromCache(sessionId, "gauth");
   deleteFromCache(sessionId, "gauth");
+  deleteFromCache(sessionId, "google_no_contacts");
   deleteSecret(googleTokenFile);
   // Best effort: also invalidate the token at Google.
   await client?.revokeCredentials().catch(() => undefined);
@@ -73,6 +80,13 @@ export async function signOutGoogle(sessionId: string): Promise<void> {
 export function whatsappDataPath(): string | undefined {
   if (!desktopMode || !process.env.SCS_DATA_DIR) return undefined;
   return path.join(process.env.SCS_DATA_DIR, "whatsapp");
+}
+
+/** Deletes the saved WhatsApp link (the phone no longer accepts it, or the user unlinked). */
+export function resetWhatsAppSession(): void {
+  const dir = whatsappDataPath();
+  // Chrome may take a moment to let go of its profile on Windows.
+  if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 /** A linked-device session saved by a previous run. */

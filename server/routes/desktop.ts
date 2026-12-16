@@ -1,9 +1,7 @@
 import express, { Request, Response } from "express";
 
-import fs from "fs";
-
 import { deleteFromCache, getFromCache } from "../src/cache";
-import { forgetSetup, rememberSignIns, setRememberSignIns, signOutGoogle, whatsappDataPath } from "../src/desktopSession";
+import { forgetSetup, rememberSignIns, resetWhatsAppSession, setRememberSignIns, signOutGoogle } from "../src/desktopSession";
 import { askDesktop, desktopMode, saveDesktopConfig } from "../src/desktop";
 import { historyUsage } from "../src/runs";
 import { forgetSavedTelegram, saveTelegram, signOutTelegram } from "../src/telegramSession";
@@ -58,10 +56,11 @@ async function unlinkWhatsApp(sessionId: string): Promise<void> {
   deleteFromCache(sessionId, "whatsapp");
   deleteFromCache(sessionId, "whatsapp_qr");
   // Logging out unlinks the device on the phone and clears LocalAuth's data.
-  await client?.logout().catch(() => undefined);
-  await client?.destroy().catch(() => undefined);
-  const dir = whatsappDataPath();
-  if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  // A client stuck on a dropped link never answers: don't wait for it.
+  const within = (work?: Promise<unknown>) => Promise.race([work?.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5000).unref?.())]);
+  await within(client?.logout());
+  await within(client?.destroy());
+  resetWhatsAppSession();
 }
 
 router.post("/desktop/whatsapp_unlink", async (req: Request, res: Response) => {

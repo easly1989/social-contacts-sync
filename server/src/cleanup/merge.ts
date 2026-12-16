@@ -1,8 +1,8 @@
 import { CountryCode } from "libphonenumber-js";
 
-import { MergeRequest } from "../../../interfaces/api";
+import { MergeRequest, PhotoPin } from "../../../interfaces/api";
 import { Base64 } from "../types";
-import { ContactsApi, legacyWritableFields, Person, toCleanupContact, updateHeader, writableFields } from "./people";
+import { ContactsApi, extraFields, legacyWritableFields, Person, toCleanupContact, updateHeader, writableFields } from "./people";
 import { normalizeEmail, toE164 } from "./scan";
 
 /*
@@ -69,6 +69,13 @@ export function restorable(person: Person): Person {
           ? entries.slice(0, 1)
           : entries;
   }
+  return body as Person;
+}
+
+/** The fields only a re-created contact gets back: a merge never writes them. */
+function restorableExtras(person: Person): Person {
+  const body: Record<string, unknown> = {};
+  for (const field of extraFields) if (person[field]) body[field] = contactEntries(person[field] as Entry[]).map(writable);
   return body as Person;
 }
 
@@ -158,6 +165,21 @@ export interface MergeBackup {
   fields?: readonly string[];
   /** Undo: new IDs of the re-created contacts. */
   restored?: Record<string, string>;
+  /** The photo marks of every contact in the group, as they were. */
+  marks?: Record<string, PhotoMarks>;
+}
+
+/** A contact's kept-photo flag, photo pin and placeholder address (see contacts/). */
+export interface PhotoMarks {
+  kept: boolean;
+  pin?: PhotoPin;
+  placeholder?: string;
+}
+
+/** A contact deleted since the scan: the group is out of date. */
+function gone(e: unknown): boolean {
+  const error = e as { code?: unknown; response?: { status?: unknown } };
+  return error?.code === 404 || error?.response?.status === 404;
 }
 
 /**
@@ -171,7 +193,9 @@ export async function executeMerge(
   request: MergeRequest,
   options: { region?: CountryCode; expectedUpdates: Record<string, string | undefined>; save: (backup: MergeBackup) => void }
 ): Promise<MergeBackup> {
-  const people = await Promise.all(contactIds.map((id) => api.get(id)));
+  const people = await Promise.all(contactIds.map((id) => api.get(id))).catch((e) => {
+    throw gone(e) ? new MergeError("changed_since_scan") : e;
+  });
   for (const person of people)
     if (toCleanupContact(person).updatedAt !== options.expectedUpdates[person.resourceName!]) throw new MergeError("changed_since_scan");
   const plan = planMerge(people, request, options.region);
@@ -228,7 +252,7 @@ export async function undoMerge(api: ContactsApi, backup: MergeBackup, save: (ba
   backup.restored ??= {};
   for (const id of [...backup.steps.deleted]) {
     const i = index(id);
-    const created = await api.create(restorable(backup.people[i]));
+    const created = await api.create({ ...restorable(backup.people[i]), ...restorableExtras(backup.people[i]) });
     const photo = backup.photos[i];
     if (photo) await api.setPhoto(created.resourceName!, photo);
     backup.restored[id] = created.resourceName!;
