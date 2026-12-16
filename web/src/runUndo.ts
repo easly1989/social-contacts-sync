@@ -43,14 +43,15 @@ const pollEvery = 1500;
 /** Polls without a new entry undone before it gives up following: 30 seconds. */
 const stallAfter = 20;
 
-/** Starts the undo and follows it until every entry is undone or it stops moving. Resolves with what to tell the user when it didn't start. */
-export async function undoWholeRun(record: RunRecord): Promise<string | undefined> {
+/** Starts the undo and follows it until every entry is undone or it stops moving. Resolves with what to tell the user when it didn't start (`busy`: something else is writing, not a failure). */
+export async function undoWholeRun(record: RunRecord): Promise<{ message: string; busy: boolean } | undefined> {
   const total = record.results.filter(undoable).length;
   if (runUndo.value || !total) return undefined;
   try {
     await api.undo(record.id);
   } catch (e) {
-    return i18n.global.t(e instanceof ApiError && e.status === 409 ? "inbox.busy" : "lastSync.undoFailed");
+    const busy = e instanceof ApiError && e.status === 409;
+    return { message: i18n.global.t(busy ? "lastSync.blockedUnknown" : "lastSync.undoFailed"), busy };
   }
   const startedAt = Date.now();
   runUndoShort.value = undefined;

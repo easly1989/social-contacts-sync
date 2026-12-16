@@ -128,7 +128,7 @@ test("full flow: WhatsApp QR, Google sign-in, sync options, progress, done", asy
   await expect(page.getByText("12 photos applied · 3 in review")).toBeVisible();
   await page.getByTestId("wizard-step-run").click();
   await expect(page.getByRole("heading", { name: "Sync complete" })).toBeVisible();
-  await expect(page.getByTestId("run-progress").getByRole("status")).toHaveText("12 applied, 3 to review, 7 without a photo, 1 errors.");
+  await expect(page.getByTestId("run-progress").getByRole("status")).toHaveText("12 applied, 3 to review, 7 without a photo, 1 error.");
   await expect(page.getByRole("link", { name: "Open the report" })).toHaveAttribute("href", "/app/history/run-1");
   await screenshot(page, "06-sync-complete");
 

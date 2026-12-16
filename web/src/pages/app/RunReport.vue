@@ -93,7 +93,7 @@ const confirming = ref(false);
 const progress = useTemplateRef<{ focus: () => void }>("progress");
 const short = computed(() => (runUndoShort.value?.runId === runId && !runUndo.value ? runUndoShort.value : undefined));
 const keptLeft = computed(() => run.value?.results.filter((x) => x.undoKept).length ?? 0);
-const undoError = ref<string>();
+const undoError = ref<{ message: string; busy: boolean }>();
 const undoingAll = computed(() => (runUndo.value?.runId === runId ? runUndo.value : undefined));
 watch(
   () => undoingAll.value?.record,
@@ -188,7 +188,8 @@ onUnmounted(() => window.clearInterval(poll));
           :started-at="undoingAll.startedAt"
           :text="$t('lastSync.undoing', { done: number(undoingAll.done, locale), total: number(undoingAll.total, locale) })"
         />
-        <p v-if="undoError || short" class="w-full text-xs text-error" role="alert">{{ undoError || undoShortText(short!) }}</p>
+        <p v-if="undoError?.busy" class="w-full text-xs text-base-content/60" role="status">{{ undoError.message }}</p>
+        <p v-else-if="undoError || short" class="w-full text-xs text-error" role="alert">{{ undoError?.message || undoShortText(short!) }}</p>
         <p v-if="keptLeft" class="w-full text-xs text-base-content/70">{{ $t("lastSync.keptLeft", { done: number(run.results.filter((x) => x.undone).length, locale), kept: number(keptLeft, locale) }) }}</p>
       </section>
 

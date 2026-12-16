@@ -11,7 +11,7 @@ const emit = defineEmits<{ close: []; confirm: [] }>();
 <template>
   <CleanupDialog labelledby="undo-confirm-title" @close="emit('close')">
     <div data-testid="undo-confirm">
-      <h3 id="undo-confirm-title" class="text-lg font-bold">{{ title }}</h3>
+      <h3 id="undo-confirm-title" class="text-lg font-semibold">{{ title }}</h3>
       <div class="mt-2 space-y-2 text-sm text-base-content/70"><slot /></div>
       <div class="modal-action">
         <form method="dialog"><button class="btn btn-ghost min-h-11" autofocus>{{ $t("common.cancel") }}</button></form>

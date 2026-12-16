@@ -20,7 +20,7 @@ const { locale, t } = useI18n();
 const record = ref<RunRecord>();
 const loading = ref(Boolean(props.runId));
 const confirming = ref(false);
-const error = ref<string>();
+const error = ref<{ message: string; busy: boolean }>();
 const progress = useTemplateRef<{ focus: () => void }>("progress");
 
 async function load(): Promise<void> {
@@ -61,6 +61,10 @@ const details = computed(() => {
 });
 // A sync, another undo or a bulk action in Review writes the same contacts: the server refuses a second one, so the button waits.
 const blocked = computed(() => running.value || Boolean(bulkUndoing.value) || Boolean(runUndo.value));
+// Muted, never an alarm: it ends by itself, and the button turns on with it. Says what it waits for when that is known.
+const hint = computed(() =>
+  !mine.value && left.value && blocked.value ? `${t(running.value ? "lastSync.blockedSync" : "lastSync.blockedUndo")} ${t("lastSync.blockedAuto")}` : error.value?.busy ? error.value.message : ""
+);
 
 async function undoAll(): Promise<void> {
   confirming.value = false;
@@ -112,8 +116,8 @@ async function undoAll(): Promise<void> {
           <router-link :to="`/app/history/${record.id}`" class="btn btn-ghost h-11">{{ $t("lastSync.details") }}<ArrowRight class="size-4" aria-hidden="true" /></router-link>
         </template>
       </div>
-      <p v-if="!mine && left && blocked" id="undo-blocked-note" class="w-full text-xs text-base-content/60" data-testid="undo-blocked">{{ $t("inbox.busy") }}</p>
-      <p v-if="error || short" class="flex w-full items-center gap-1.5 text-xs text-error" role="alert"><CircleAlert class="size-4 shrink-0" aria-hidden="true" />{{ error || undoShortText(short!) }}</p>
+      <p v-if="hint" id="undo-blocked-note" class="w-full text-xs text-base-content/60" role="status" data-testid="undo-blocked">{{ hint }}</p>
+      <p v-if="(error && !error.busy) || short" class="flex w-full items-center gap-1.5 text-xs text-error" role="alert"><CircleAlert class="size-4 shrink-0" aria-hidden="true" />{{ error?.message || undoShortText(short!) }}</p>
     </template>
     <div v-else class="min-w-[14rem] flex-1" data-testid="last-sync-error">
       <div class="text-xs text-base-content/60">{{ $t("lastSync.title") }}</div>

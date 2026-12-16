@@ -27,6 +27,6 @@ const parts = computed(() =>
   <ConfirmDialog :title="$t(review ? 'lastSync.confirmReviewTitle' : 'lastSync.confirmTitle')" :confirm="$t('lastSync.confirm', { count: number(s.count, locale) }, s.count)" @close="emit('close')" @confirm="emit('confirm')">
     <p>{{ $t(review ? "lastSync.confirmReviewBody" : "lastSync.confirmBody", { when: dateTime(record.startedAt, locale), parts }) }}</p>
     <p v-if="s.cant">{{ $t("lastSync.confirmCant", { count: number(s.cant, locale) }, s.cant) }}</p>
-    <p>{{ $t("lastSync.confirmKept") }} {{ $t("lastSync.confirmNothing") }}</p>
+    <p>{{ $t("lastSync.confirmKept") }} {{ $t("lastSync.confirmFinal") }} {{ $t("lastSync.confirmNothing") }}</p>
   </ConfirmDialog>
 </template>

@@ -75,7 +75,9 @@ async function readAgain(network: string): Promise<void> {
         </li>
       </ul>
     </section>
-    <p v-else-if="run.runId" class="flex items-center gap-2 text-sm text-success"><CircleCheck class="size-5" />{{ $t("summary.allDone") }}</p>
+    <p v-else-if="run.runId" class="flex items-center gap-2 text-sm" :class="run.counters.errors ? 'text-base-content/70' : 'text-success'">
+      <CircleCheck class="size-5" />{{ run.counters.errors ? $t("summary.finishedWithErrors", { count: number(run.counters.errors, locale) }, run.counters.errors) : $t("summary.allDone") }}
+    </p>
 
     <!-- Its details and the one-click Undo all (issue #121). -->
     <LastSyncStrip v-if="run.runId" :run-id="run.runId" compact />

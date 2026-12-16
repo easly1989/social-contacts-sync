@@ -27,7 +27,7 @@ const counters = (c: Partial<Record<string, number>>) => ({ added: 0, replaced: 
 test("Last sync strip: no sync yet", async ({ page }) => {
   backend.runs = [];
   await page.goto("/app");
-  await expect(strip(page)).toContainText("No sync yet: start one to fill in missing photos.");
+  await expect(strip(page)).toHaveText(/No sync yet$/);
   await expect(strip(page).getByRole("button")).toHaveCount(0);
   await screenshot(page, "50-last-sync-none");
 });
@@ -48,7 +48,7 @@ test("Last sync strip: Undo all asks inside the app, then undoes the whole sync 
   const dialog = confirmDialog(page);
   // What goes back, in the numbers of the button and the counter; Cancel has the focus, and the confirm button is a plain one.
   await expect(dialog).toContainText(/Sync of .*: 6 added photos removed, 1 replaced photo restored\./);
-  await expect(dialog).toContainText("Photos you marked as kept stay as they are. Nothing changes until you confirm.");
+  await expect(dialog).toContainText("Photos you marked as kept stay as they are. This can't be undone again. Nothing changes until you confirm.");
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await expect(dialog.getByRole("button", { name: "Undo 7 changes" })).not.toHaveClass(/btn-error|btn-primary/);
   await screenshot(page, "52-undo-confirm");
@@ -117,7 +117,9 @@ test("Undo all while the server is busy says why, and the button stays", async (
   await page.goto("/app");
   await strip(page).getByRole("button", { name: "Undo all" }).click();
   await confirmDialog(page).getByRole("button", { name: "Undo 7 changes" }).click();
-  await expect(strip(page).getByRole("alert")).toContainText("A sync, an undo or another bulk action is still running");
+  // Not an alarm: a muted note, and the button stays.
+  await expect(strip(page).getByRole("status")).toContainText("A sync, an undo or another bulk action is still running. Try again when it ends.");
+  await expect(strip(page).getByRole("alert")).toHaveCount(0);
   await expect(strip(page).getByRole("button", { name: "Undo all" })).toBeEnabled();
   await expect(page.getByTestId("wait-progress")).toHaveCount(0);
   await screenshot(page, "55-last-sync-busy");
@@ -138,7 +140,8 @@ test("a sync running keeps Undo all from starting and says so", async ({ page })
   await page.emulateMedia({ colorScheme: "light" });
   await page.getByRole("link", { name: "Dashboard" }).first().click();
   await expect(strip(page).getByRole("button", { name: "Undo all" })).toBeDisabled();
-  await expect(strip(page).getByTestId("undo-blocked")).toContainText("still running");
+  await expect(strip(page).getByTestId("undo-blocked")).toHaveText("A sync is running. Undo all turns on by itself when it ends.");
+  await expect(strip(page).getByRole("alert")).toHaveCount(0);
   await screenshot(page, "55c-last-sync-blocked");
   await page.emulateMedia({ colorScheme: "dark" });
   await screenshot(page, "55c-last-sync-blocked-dark");
@@ -153,6 +156,9 @@ test("the sync summary has the same strip, and Undo all there counts too", async
   await backend.send(EventType.SyncProgress, { progress: 100, syncCount: 7, totalContacts: 10, checked: 10, counters: counters({ added: 6, replaced: 1, errors: 1 }), runId: "run-1" });
   await expect(page.getByRole("heading", { name: "Sync complete" })).toBeVisible();
   await page.getByTestId("wizard-step-summary").click();
+  // Errors and "Everything finished" don't go together.
+  await expect(page.getByTestId("sync-summary")).toContainText("Finished, 1 error");
+  await expect(page.getByTestId("sync-summary")).not.toContainText("Everything finished");
   // Only the buttons: the tiles above have the numbers.
   await expect(strip(page).getByRole("link", { name: "Details" })).toBeVisible();
   await expect(strip(page)).not.toContainText("photos applied");

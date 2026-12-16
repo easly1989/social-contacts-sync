@@ -137,7 +137,7 @@ const eta = computed(() => {
   const perContact = (Date.now() - run.startedAt) / run.checked;
   return Math.max(1, Math.round((perContact * (run.total - run.checked)) / 60000));
 });
-const counts = () => t("runTab.counts", { applied: number(applied.value, locale.value), queued: number(queued.value, locale.value), noMatch: number(run.counters.noMatch, locale.value), errors: number(run.counters.errors, locale.value) });
+const counts = () => t("runTab.counts", { applied: number(applied.value, locale.value), queued: number(queued.value, locale.value), noMatch: number(run.counters.noMatch, locale.value), errors: t("lastSync.errors", { count: number(run.counters.errors, locale.value) }, run.counters.errors) });
 // One status message for screen readers, every few seconds rather than at each contact.
 const announced = ref("");
 let timer: number | undefined;
