@@ -6,9 +6,9 @@ import patch from "express-ws/lib/add-ws-method";
 
 import { WAState } from "whatsapp-web.js";
 
-import { EventType, SessionStatus, SyncOptions } from "../../interfaces/api";
+import { EventType, SessionStatus } from "../../interfaces/api";
 import { initWhatsApp } from "../src/whatsapp";
-import { initSync } from "../src/sync";
+import { startSync } from "../src/sync";
 import { generateGoogleAuthUrl, getOAuth2ClientFromCode, lacksContactsAccess } from "../src/gapi";
 import { deleteFromCache, getFromCache, setInCache } from "../src/cache";
 import { enforcePayments } from "../src/config";
@@ -195,10 +195,7 @@ router.get("/google_callback", async (req: Request, res: Response) => {
   }
 });
 
-router.get("/init_sync", (req: Request, res: Response) => {
-  initSync(req.sessionID, req.query as SyncOptions);
-  res.send("{}");
-});
+router.get("/init_sync", startSync);
 
 router.post("/check_purchase", async (req: Request, res: Response) => {
   const email = req.body.email;

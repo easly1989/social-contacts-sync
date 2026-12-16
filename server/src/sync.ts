@@ -1,3 +1,4 @@
+import { Request, Response } from "express";
 import WebSocket from "ws";
 import { RateLimiter } from "limiter";
 import { Client } from "whatsapp-web.js";
@@ -5,6 +6,7 @@ import { Client } from "whatsapp-web.js";
 import { EventType, PhotoPin, RunOptions, SourceId, SyncOptions } from "../../interfaces/api";
 import { downloadContactPhoto, listContacts, OAuth2Client, updateContactPhoto } from "./gapi";
 import { sendEvent } from "./ws";
+import { hold, isHeld } from "./busy";
 import { deleteFromCache, getFromCache, setInCache } from "./cache";
 import { defaultRunOptions, runSync } from "./syncEngine";
 import { saveRun } from "./runs";
@@ -107,6 +109,20 @@ export function withoutSharedNumbers(contacts: SimpleContact[], shared: string[]
   if (!shared.length) return contacts;
   const skip = new Set(shared.map((n) => n.replace(/\D/g, "")));
   return contacts.map((c) => ({ ...c, numbers: c.numbers.filter((n) => !skip.has(toE164Digits(n, region) ?? n.replace(/\D/g, ""))) }));
+}
+
+/** GET /init_sync: a sync starts unless Review is writing in bulk or an undo runs (issue #118). */
+export function startSync(req: Request, res: Response): void {
+  if (isHeld(req.sessionID, "bulk") || isHeld(req.sessionID, "undo")) {
+    res.status(409).send({ error: "busy" });
+    return;
+  }
+  // Review's bulk writes wait while this runs: a sync's older snapshot would overwrite them.
+  const release = hold(req.sessionID, "sync");
+  initSync(req.sessionID, req.query as SyncOptions)
+    .catch((e) => console.error("Sync failed:", e))
+    .finally(release);
+  res.send("{}");
 }
 
 export async function initSync(id: string, syncOptions: SyncOptions) {

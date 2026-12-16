@@ -21,6 +21,7 @@ import { isNetwork, syncPrefs } from "../../syncPrefs";
 import { GoogleStats, LinkedNetworks, PinnedProfiles, RunOptions, SessionStatus, SocialNetwork, SourceId, SourceKey, SyncIssue, SyncProgress } from "../../../../interfaces/api";
 
 // Sync › Run (issue #82, mockups in #76): what a sync does, then its progress.
+defineProps<{ blocked?: boolean }>();
 const emit = defineEmits<{ review: []; sources: [] }>();
 const { locale, t } = useI18n();
 
@@ -202,7 +203,8 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
           <ShieldCheck class="size-4 shrink-0 text-success" /><span>{{ $t("runTab.safeNote") }}</span>
         </div>
         <p v-if="!selected.length" class="mt-4 text-sm text-error">{{ $t("syncSetup.noSources") }}</p>
-        <button type="button" class="btn btn-primary mt-5 w-full" :disabled="!selected.length" @click="start"><RefreshCw class="size-4" />{{ $t("syncSetup.start") }}</button>
+        <p v-if="blocked" class="mt-4 text-sm text-warning" data-testid="run-blocked">{{ $t("runTab.blocked") }}</p>
+        <button type="button" class="btn btn-primary w-full" :class="blocked ? 'mt-2' : 'mt-5'" :disabled="!selected.length || blocked" data-testid="run-start" @click="start"><RefreshCw class="size-4" />{{ $t("syncSetup.start") }}</button>
       </section>
       <p class="flex gap-2 px-1 text-xs text-base-content/50"><Info class="size-4 shrink-0" />{{ $t("syncSetup.rateNote") }}</p>
     </div>

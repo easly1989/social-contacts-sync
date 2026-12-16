@@ -40,7 +40,7 @@ storage keyed by an OS-keychain-protected key).
 ## Web pages and API
 
 Pages in `web/src/pages/` (setup wizard, public pages) and `web/src/pages/app/`
-(Dashboard, Sync with its To review / Sources / Run tabs, RunReport, Contacts, Cleanup, History, Settings). API
+(Dashboard, Sync, a wizard of Sources / Run / Review / Summary steps whose Review inbox groups contacts into Safe, To look at and No candidates, RunReport, Contacts, Cleanup, History, Settings). API
 calls in `src/api.ts`, WebSocket in `src/services/ws.ts`.
 
 ## CI

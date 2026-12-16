@@ -1,5 +1,6 @@
 import express, { Request, Response } from "express";
 
+import { hold, isHeld } from "../src/busy";
 import { getFromCache, setInCache } from "../src/cache";
 import { listContacts, OAuth2Client } from "../src/gapi";
 import { removeContactLink } from "../src/contactLinks";
@@ -7,7 +8,7 @@ import { setPin } from "../src/contacts/photoPins";
 import { ContactsApi, peopleContactsApi } from "../src/cleanup/people";
 import { migrateReviewHistory, reviewUndone } from "../src/profiles/history";
 import { GoogleStats } from "../../interfaces/api";
-import { getRun, getRunPhoto, listRuns, updateRun } from "../src/runs";
+import { getRun, getRunPhoto, listRuns, saveUndone } from "../src/runs";
 import { googleRateLimiter } from "../src/sync";
 import { skipReads } from "../src/profiles/logins";
 import { undoRun } from "../src/undo";
@@ -81,11 +82,15 @@ export function runsRouter(options: { contactsApi?: (auth: OAuth2Client) => Cont
     if (!gAuth) return res.status(401).send({ error: "not_signed_in" });
     const run = getRun(req.sessionID, String(req.params.id));
     if (!run) return res.status(404).send({ error: "not_found" });
+    // Two undos would each work from the run they read, and a sync or a bulk apply works from an older snapshot (issue #118).
+    if (isHeld(req.sessionID, "undo") || isHeld(req.sessionID, "sync") || isHeld(req.sessionID, "bulk")) return res.status(409).send({ error: "busy" });
 
     const indexes = Array.isArray(req.body?.indexes) ? req.body.indexes.filter(Number.isInteger) : undefined;
     const sessionId = req.sessionID;
     const limiter = googleRateLimiter();
     const api = (options.contactsApi ?? peopleContactsApi)(gAuth);
+    // Review's bulk writes wait while an undo runs (issue #118).
+    const release = hold(sessionId, "undo");
     undoRun(run, (index) => getRunPhoto(sessionId, run.id, index, "previous"), {
       setPhoto: async (contactId, photo) => void (await api.setPhoto(contactId, photo)),
       deletePhoto: (contactId) => api.deletePhoto(contactId),
@@ -96,13 +101,14 @@ export function runsRouter(options: { contactsApi?: (auth: OAuth2Client) => Cont
     }, {
       indexes,
       beforeWrite: async () => void (await limiter.removeTokens(1)),
-      onUndone: () => updateRun(run),
+      onUndone: () => saveUndone(run),
     })
-      .then(() => updateRun(run))
+      .then(() => saveUndone(run))
       .catch((e) => {
         console.error(`Undoing run ${run.id} failed:`, e);
-        updateRun(run);
-      });
+        saveUndone(run);
+      })
+      .finally(release);
     res.status(202).send({ ok: true });
   });
 

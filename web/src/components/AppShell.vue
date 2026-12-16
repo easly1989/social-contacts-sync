@@ -63,7 +63,7 @@ const active = computed(() => (item: (typeof items)[number]) => {
           <component :is="item.icon" class="size-[18px]" /><span class="flex-1">{{ $t(`app.nav.${item.key}`) }}</span>
           <span v-if="item.key === 'cleanup' && cleanupSummary?.duplicates" class="badge badge-secondary badge-sm" data-testid="cleanup-badge">{{ cleanupSummary.duplicates }}</span>
           <template v-else-if="item.key === 'sync' && reviewCount">
-            <span class="badge badge-primary badge-sm" aria-hidden="true" data-testid="review-badge">{{ reviewCount }}</span><span class="sr-only">{{ $t("sync.toReviewN", reviewCount) }}</span>
+            <span class="badge badge-sm border-0 bg-base-content text-base-100" aria-hidden="true" data-testid="review-badge">{{ reviewCount }}</span><span class="sr-only">{{ $t("sync.toReviewN", reviewCount) }}</span>
           </template>
         </router-link>
       </nav>

@@ -191,10 +191,12 @@ test("report on a phone: the table fits, and so does adding a link", async ({ pa
 });
 
 test("Photos: a photo looked up from a profile link on the card becomes a choice (issue #82)", async ({ page }) => {
+  // WhatsApp is the preferred source unless chosen otherwise, which makes this card safe: it starts with none.
+  await page.addInitScript(() => localStorage.setItem("scs-preferred-source", "none"));
   backend.profiles = sampleProfiles();
   const readAt = "2026-10-15T09:00:00.000Z";
-  Object.assign(backend.profiles.suggestions[1], { candidates: [], queue: { kind: "photo", photos: [{ id: "photo:gr", source: "gravatar", matchedBy: "elena@example.com", readAt }], addedAt: readAt } });
-  await page.goto("/app/sync?step=photos");
+  Object.assign(backend.profiles.suggestions[1], { candidates: [], queue: { kind: "photo", photos: [{ id: "photo:gr", source: "gravatar", matchedBy: "elena@example.com", readAt }, { id: "photo:wa", source: "whatsapp", matchedBy: "+39 333 913 9471", readAt }], addedAt: readAt } });
+  await page.goto("/app/sync?step=review");
   const card = page.getByTestId("profile-card").filter({ hasText: "Elena Conti" });
   await card.getByTestId("card-link").locator("summary").click();
   // Typing the link isn't taken for shortcuts.

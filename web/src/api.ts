@@ -115,7 +115,7 @@ export const api = {
   applyLabel: (contactIds: string[], label: string, add: boolean) => post<{ contacts: Contact[] }>("/api/contacts/labels/apply", { contactIds, label, add }),
   // Find profiles (issue #61).
   profiles: () => get<ProfilesOverview>("/api/profiles"),
-  /** Contacts waiting in Sync's To review (issue #81). */
+  /** Contacts waiting in Sync's review inbox (issues #81, #118). */
   profilesCount: () => get<{ count: number }>("/api/profiles/count"),
   /** Desktop: pinned profiles each network could read again with the login (issue #80). */
   pinnedProfiles: () => get<PinnedProfiles>("/api/profiles/pinned"),
@@ -133,6 +133,9 @@ export const api = {
   stopBulkLink: () => post<ProfileBulkState>("/api/profiles/link_many/stop"),
   rejectProfiles: (contactId: string, personIds: string[]) => post("/api/profiles/reject", { contactId, personIds }),
   skipProfiles: (contactId: string) => post("/api/profiles/skip", { contactId }),
+  /** The inbox's "Skip all" (issue #118), and taking it back. */
+  skipProfilesInBulk: (contactIds: string[]) => post("/api/profiles/skip_many", { contactIds }),
+  unskipProfiles: (contactIds: string[]) => post("/api/profiles/unskip", { contactIds }),
   keepCurrentPhoto: (contactId: string) => post("/api/profiles/keep", { contactId }),
   /** "No photo" (issue #104): out of To review until the contact's numbers, emails or links change. */
   leaveWithoutPhoto: (contactId: string) => post("/api/profiles/no-photo", { contactId }),
