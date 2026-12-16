@@ -137,7 +137,7 @@ const eta = computed(() => {
   const perContact = (Date.now() - run.startedAt) / run.checked;
   return Math.max(1, Math.round((perContact * (run.total - run.checked)) / 60000));
 });
-const counts = () => t("runTab.counts", { applied: number(applied.value, locale.value), queued: number(queued.value, locale.value), noMatch: number(run.counters.noMatch, locale.value), errors: number(run.counters.errors, locale.value) });
+const counts = () => t("runTab.counts", { applied: number(applied.value, locale.value), queued: number(queued.value, locale.value), noMatch: number(run.counters.noMatch, locale.value), errors: t("lastSync.errors", { count: number(run.counters.errors, locale.value) }, run.counters.errors) });
 // One status message for screen readers, every few seconds rather than at each contact.
 const announced = ref("");
 let timer: number | undefined;
@@ -245,7 +245,9 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
         <span v-if="done" class="grid size-10 place-items-center rounded-full bg-success text-success-content"><Check class="size-5" /></span>
         <div class="min-w-[14rem] flex-1">
           <h2 class="text-lg font-bold">{{ title }}</h2>
-          <p class="text-sm text-base-content/60">{{ done ? $t("syncRun.checked", { checked: number(run.checked, locale), total: number(run.total ?? run.checked, locale) }) : eta ? $t("syncRun.eta", { minutes: eta }) : $t("runTab.keepOpen") }}</p>
+          <p v-if="done || eta" class="text-sm text-base-content/60">{{ done ? $t("syncRun.checked", { checked: number(run.checked, locale), total: number(run.total ?? run.checked, locale) }) : $t("syncRun.eta", { minutes: eta }) }}</p>
+          <!-- Closing the window ends the sync (the server stops with its page); minimising it doesn't (issue #121). -->
+          <p v-if="running" class="mt-0.5 flex items-start gap-1.5 text-sm text-base-content/60" data-testid="keep-open"><Info class="mt-0.5 size-4 shrink-0" aria-hidden="true" />{{ $t(isDesktop ? "runTab.keepOpenDesktop" : "runTab.keepOpen") }}</p>
         </div>
         <button v-if="queued" type="button" class="btn btn-primary btn-sm" @click="emit('review')"><ListChecks class="size-4" />{{ $t("runTab.startReviewing", queued) }}</button>
         <router-link v-if="done" :to="`/app/history/${run.runId}`" class="btn btn-sm">{{ $t("syncRun.openReport") }}<ArrowRight class="size-4" /></router-link>
@@ -281,7 +283,6 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
           <div class="mt-2" :class="{ 'pl-7': readNetworks.length }">
             <div class="flex items-end justify-between text-sm">
               <span class="text-base-content/70">{{ run.total === undefined ? $t("syncRun.loading") : $t("syncRun.checked", { checked: number(run.checked, locale), total: number(run.total, locale) }) }}</span>
-              <span class="tabular-nums text-base-content/60">{{ Math.floor(run.progress) }}%</span>
             </div>
             <progress class="progress progress-primary mt-2 h-2.5 w-full" :value="run.progress" max="100"></progress>
             <div v-for="issue in run.issues" :key="issue.network ?? issue.source" class="mt-3 rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm" data-testid="run-issue">

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { ArrowLeft, ArrowRight, Check, CircleAlert, FileDown, Image, ImagePlus, Link, ListChecks, RefreshCw, Replace, Search, Undo2 } from "lucide-vue-next";
@@ -8,10 +8,13 @@ import AppShell from "../../components/AppShell.vue";
 import PhotoCompare from "../../components/PhotoCompare.vue";
 import PhotoZoom from "../../components/PhotoZoom.vue";
 import ProfileLinkLookup from "../../components/ProfileLinkLookup.vue";
+import RunUndoConfirm from "../../components/RunUndoConfirm.vue";
 import SourceBadge from "../../components/SourceBadge.vue";
 import StatTile from "../../components/StatTile.vue";
-import { api, withGoogleDetail } from "../../api";
+import WaitProgress from "../../components/WaitProgress.vue";
+import { api, ApiError, withGoogleDetail } from "../../api";
 import { dateTime, duration, number } from "../../format";
+import { keptSummary, runUndo, runUndoShort, undoable as stillUndoable, undoShortText, undoWholeRun } from "../../runUndo";
 import { ContactResult, LinkLookup, ProfileReadsReport, RunRecord } from "../../../../interfaces/api";
 
 // Mockup 3.4 in issue #8.
@@ -56,7 +59,8 @@ const rows = computed(() => {
 });
 const tabCount = (key: string) =>
   (run.value?.results ?? []).filter((r) => (key === "changed" ? changed(r) : key === "errors" ? r.outcome === "error" : key === "noMatch" ? r.outcome === "noMatch" : true)).length;
-const undoable = computed(() => (run.value?.results ?? []).some((r) => changed(r) && !r.undone));
+// The same entries the strip and the counter count: a replaced photo with no earlier one, or a kept photo, can't be put back.
+const undoable = computed(() => (run.value?.results ?? []).some(stillUndoable));
 
 async function load(): Promise<void> {
   try {
@@ -71,27 +75,51 @@ async function load(): Promise<void> {
 function watchUndo(indexes?: number[]): void {
   undoing.value = true;
   window.clearInterval(poll);
-  const settled = () =>
-    !undoable.value || (indexes ?? []).length > 0 && indexes!.every((i) => run.value?.results[i]?.undone);
+  // An entry the server marked as failed is settled too: it says so and can be tried again.
+  const handled = (i: number) => run.value?.results[i]?.undone || run.value?.results[i]?.undoKept || run.value?.results[i]?.undoFailed;
+  const settled = () => !undoable.value || ((indexes ?? []).length > 0 && indexes!.every(handled));
   const check = async () => {
     await load();
     if (settled()) {
       undoing.value = false;
       window.clearInterval(poll);
+      const failed = (indexes ?? []).filter((i) => run.value?.results[i]?.undoFailed).length;
+      if (failed) undoError.value = { message: t("lastSync.undoCouldNot", { count: number(failed, locale.value) }, failed), busy: false };
     }
   };
   void check();
   poll = window.setInterval(check, 2000);
 }
 
+// "Undo all": asked inside the app, then followed with one count shared with the Dashboard (issue #121).
+const confirming = ref(false);
+const progress = useTemplateRef<{ focus: () => void }>("progress");
+const short = computed(() => (runUndoShort.value?.runId === runId && !runUndo.value ? runUndoShort.value : undefined));
+const keptLeft = computed(() => run.value?.results.filter((x) => x.undoKept).length ?? 0);
+const undoError = ref<{ message: string; busy: boolean }>();
+const undoingAll = computed(() => (runUndo.value?.runId === runId ? runUndo.value : undefined));
+watch(
+  () => undoingAll.value?.record,
+  (fresh) => fresh && (run.value = fresh)
+);
+watch(runUndo, (now, before) => before?.runId === runId && !now && void load());
+
 async function undoAll(): Promise<void> {
-  if (!window.confirm(t(review.value ? "report.undoReviewConfirm" : "report.undoConfirm"))) return;
-  await api.undo(runId);
-  watchUndo();
+  confirming.value = false;
+  undoError.value = await undoWholeRun(run.value!);
+  await nextTick();
+  progress.value?.focus();
 }
 
 async function undoOne(index: number): Promise<void> {
-  await api.undo(runId, [index]);
+  undoError.value = undefined;
+  try {
+    await api.undo(runId, [index]);
+  } catch (e) {
+    const busy = e instanceof ApiError && e.status === 409;
+    undoError.value = { message: t(busy ? "lastSync.blockedUnknown" : "lastSync.undoFailed"), busy };
+    return;
+  }
   watchUndo([index]);
 }
 
@@ -159,11 +187,20 @@ onUnmounted(() => window.clearInterval(poll));
             }) }}
           </div>
         </div>
-        <button type="button" class="btn btn-sm" :disabled="!undoable || undoing" @click="undoAll">
-          <span v-if="undoing" class="loading loading-spinner loading-xs"></span><Undo2 v-else class="size-4" />
-          {{ undoing ? $t("report.undoing") : $t(review ? "report.undoReview" : "report.undoRun") }}
-        </button>
-        <button type="button" class="btn btn-ghost btn-sm" @click="exportCsv"><FileDown class="size-4" />{{ $t("report.exportCsv") }}</button>
+        <button type="button" class="btn btn-sm max-sm:h-11" :disabled="!undoable || undoing || Boolean(runUndo)" @click="confirming = true"><Undo2 class="size-4" />{{ $t(review ? "report.undoReview" : "report.undoRun") }}</button>
+        <button type="button" class="btn btn-ghost btn-sm max-sm:h-11" @click="exportCsv"><FileDown class="size-4" />{{ $t("report.exportCsv") }}</button>
+        <WaitProgress
+          v-if="undoingAll"
+          ref="progress"
+          class="w-full"
+          :done="undoingAll.done"
+          :total="undoingAll.total"
+          :started-at="undoingAll.startedAt"
+          :text="$t('lastSync.undoing', { done: number(undoingAll.done, locale), total: number(undoingAll.total, locale) })"
+        />
+        <p v-if="undoError?.busy" class="w-full text-xs text-base-content/60" role="status">{{ undoError.message }}</p>
+        <p v-else-if="undoError || short" class="w-full text-xs text-error" role="alert">{{ undoError?.message || undoShortText(short!) }}</p>
+        <p v-if="keptLeft" class="w-full text-xs text-base-content/70">{{ keptSummary(run.results.filter((x) => x.undone).length, keptLeft) }}</p>
       </section>
 
       <div v-if="review" class="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -263,7 +300,8 @@ onUnmounted(() => window.clearInterval(poll));
                 </td>
                 <td class="pl-0 text-right sm:pl-3">
                   <span v-if="result.undone" class="badge badge-ghost badge-sm">{{ $t("report.undone") }}</span>
-                  <button v-else-if="changed(result)" type="button" class="btn btn-ghost btn-xs" :disabled="undoing" @click="undoOne(index)"><Undo2 class="size-3.5" /><span class="sr-only sm:not-sr-only">{{ $t("report.undo") }}</span></button>
+                  <span v-else-if="result.undoKept" class="badge badge-ghost badge-sm">{{ $t("report.undoKept") }}</span>
+                  <button v-else-if="changed(result)" type="button" class="btn btn-ghost btn-xs" :disabled="undoing || Boolean(runUndo)" @click="undoOne(index)"><Undo2 class="size-3.5" /><span class="sr-only sm:not-sr-only">{{ $t("report.undo") }}</span></button>
                   <button v-else-if="result.outcome === 'noMatch' && linking !== index" type="button" class="btn btn-ghost btn-xs hidden sm:inline-flex" @click="startLink(index)">
                     <Link class="size-3.5" />{{ $t("links.add") }}
                   </button>
@@ -298,5 +336,6 @@ onUnmounted(() => window.clearInterval(poll));
       </section>
     </div>
     <div v-else class="grid place-items-center py-12"><span class="loading loading-spinner"></span></div>
+    <RunUndoConfirm v-if="confirming && run" :record="run" :review="review" @close="confirming = false" @confirm="undoAll" />
   </AppShell>
 </template>

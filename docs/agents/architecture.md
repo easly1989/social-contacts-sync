@@ -17,6 +17,13 @@ exported; the file only listens on its own when run directly.
   the data folder, updates, the browser for WhatsApp Web and social scans; the server asks it for
   these via `askDesktop()` over `parentPort` (tests emulate this with `SCS_DESKTOP_IPC=1`).
 
+A sync lives as long as the page's WebSocket (`sync.ts` cancels when it isn't open). In the desktop app, closing the
+window quits the app (`window-all-closed`) and stops the server, so a running sync ends; minimising or hiding the
+window leaves the socket and the server running. There is no tray or close-to-tray. The page shows that while a sync
+runs, and sends a system notification (renderer `Notification`, desktop only, `web/src/notify.ts`) when a sync or an
+undo ends with the window out of focus. An undo of a sync run continues on the server whatever page is open; the page
+only follows it (`web/src/runUndo.ts`).
+
 ## Sync pipeline
 
 `server/src/sync.ts` (`initSync`) picks the requested `PhotoSource`s

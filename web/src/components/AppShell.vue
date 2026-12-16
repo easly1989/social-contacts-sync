@@ -7,6 +7,7 @@ import BrandLogo from "./BrandLogo.vue";
 import GoogleSignIn from "./GoogleSignIn.vue";
 import PreferencesMenu from "./PreferencesMenu.vue";
 import { cleanupSummary, loadCleanupSummary } from "../cleanupState";
+import { announcement } from "../notify";
 import { desktopInfo, loadDesktopInfo } from "../desktopInfo";
 import { loadReviewCount, reviewCount } from "../reviewState";
 import { isDesktop, sessionStatus } from "../settings";
@@ -94,6 +95,7 @@ const active = computed(() => (item: (typeof items)[number]) => {
         </div>
         <div class="flex items-center gap-2"><slot name="actions" /><PreferencesMenu /></div>
       </header>
+      <div class="sr-only" aria-live="polite" aria-atomic="true" data-testid="announcer">{{ announcement }}</div>
       <main class="flex-1 px-4 pb-8 sm:px-8">
         <section v-if="blocked" class="mx-auto max-w-xl rounded-box border border-base-300 bg-base-100 p-6 text-center" data-testid="signin-needed">
           <div class="mx-auto grid size-14 place-items-center rounded-2xl border border-base-300"><img class="size-7" alt="" src="/google_logo.svg" /></div>

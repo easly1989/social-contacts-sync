@@ -1,11 +1,11 @@
 /*
   What writes the address book for a while, per session (issue #118): a sync, an undo and a
-  bulk link from Review. Each works from the state it read, so they wait for each other.
+  bulk link from Review (and a duplicate scan, which only reads but shares its progress). Each works from the state it read, so they wait for each other.
   Counters in memory, not in the session cache: that one expires after an hour, and a sync
   can take longer; two of the same kind at once are counted, not merged.
 */
 
-export type Writer = "sync" | "undo" | "bulk";
+export type Writer = "sync" | "undo" | "bulk" | "scan";
 
 const counts = new Map<string, number>();
 const keyOf = (sessionId: string, writer: Writer) => `${sessionId}-${writer}`;

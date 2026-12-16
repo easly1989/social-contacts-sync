@@ -2,7 +2,7 @@ import { mkdirSync } from "fs";
 import path from "path";
 import { Page, Request, Route, WebSocketRoute, expect } from "@playwright/test";
 
-import { Coverage, LinkedNetworks, PinnedProfiles, ProfileScanState, ProfilesOverview, ProfileSuggestion, Contact, ContactLabel, TelegramState, CleanupActionSummary, CleanupScan, DesktopInfo, EventType, MergeRequest, GoogleAccount, GoogleStats, RunRecord, SessionStatus, UpdateCheck } from "../../interfaces/api";
+import { Coverage, LinkedNetworks, PinnedProfiles, ProfileScanState, ProfilesOverview, ProfileSuggestion, Contact, ContactLabel, TelegramState, CleanupActionSummary, CleanupScan, DesktopInfo, EventType, MergeRequest, GoogleAccount, GoogleStats, RunRecord, ScanProgress, SessionStatus, UpdateCheck } from "../../interfaces/api";
 import { avatars } from "./avatars";
 
 /** Sync's address book as tests write it: what the review inbox reads (issues #61, #118). */
@@ -33,6 +33,15 @@ export class FakeBackend {
   };
   runs: RunRecord[] = [];
   undoRequests: { id: string; body: unknown }[] = [];
+  /** The server's 409 for an undo while a sync, another undo or a bulk apply runs. */
+  undoBusy = false;
+  undoPace?: number;
+  /** The server accepts the undo and never gets anywhere (it died, Google is out). */
+  undoStuck = false;
+  /** Contacts whose photo is marked as kept: an undo leaves them as they are. Contacts an undo fails on (Google said no). */
+  undoKeptIds: string[] = [];
+  undoFailIds: string[] = [];
+  private undoQueue: { run: RunRecord; index: number }[] = [];
   desktopInfo: DesktopInfo = {
     version: "1.0.0",
     packageKind: "windows-portable",
@@ -52,6 +61,11 @@ export class FakeBackend {
   batchGate?: { after: number; promise: Promise<void> };
   cleanupUndoRequests = 1;
   cleanupUndoCalls: Record<string, number> = {};
+  /** Holds the answer of a clean-up undo request (counted from 1) until it is released, to look at the page meanwhile. */
+  cleanupUndoGate?: { after: number; promise: Promise<void> };
+  /** The scan holds its answer until this resolves, and says how far it has read meanwhile. */
+  scanGate?: Promise<void>;
+  scanProgress: ScanProgress | null = null;
   mergeRequests: MergeRequest[] = [];
   /** Bodies of the shared-number and country-code actions, by route. */
   cleanupRequests: { route: string; body: any }[] = [];
@@ -175,10 +189,17 @@ export class FakeBackend {
         if (pathname.endsWith("/undo")) {
           const body = request.postDataJSON() ?? {};
           this.undoRequests.push({ id: run.id, body });
+          // Like the server's own guard: a sync, an undo or a bulk apply is running.
+          if (this.undoBusy) return route.fulfill({ status: 409, json: { error: "busy" } });
           const indexes: number[] = body.indexes ?? run.results.map((_r, i) => i);
-          for (const i of indexes) if (["added", "replaced", "linked"].includes(run.results[i]?.outcome)) run.results[i].undone = true;
+          const todo = indexes.filter((i) => ["added", "replaced", "linked"].includes(run.results[i]?.outcome) && !run.results[i].undone);
+          // A test sets `undoPace` to make the undo go on at Google's pace: this many entries each time the page reads the run.
+          if (this.undoStuck) return route.fulfill({ status: 202, json: { ok: true } });
+          if (this.undoPace) this.undoQueue.push(...todo.map((index) => ({ run, index })));
+          else this.undoNow(run, todo);
           return route.fulfill({ status: 202, json: { ok: true } });
         }
+        for (const { run: queued, index } of this.undoQueue.splice(0, this.undoPace ?? 0)) this.undoNow(queued, [index]);
         return route.fulfill({ json: run });
       }
       if (pathname === "/api/desktop/google_sign_out") {
@@ -226,6 +247,18 @@ export class FakeBackend {
     });
   }
 
+  /** Marks entries undone, and the run once nothing it changed is left. */
+  private undoNow(run: RunRecord, indexes: number[]): void {
+    for (const i of indexes) {
+      const r = run.results[i];
+      delete r.undoFailed;
+      if (this.undoKeptIds.includes(r.contactId)) r.undoKept = true;
+      else if (this.undoFailIds.includes(r.contactId)) r.undoFailed = true;
+      else r.undone = true;
+    }
+    if (run.results.every((r) => r.undone || r.undoKept || !["added", "replaced", "linked"].includes(r.outcome))) run.undone = true;
+  }
+
   private telegramRoute(route: Route, pathname: string, request: Request) {
     const body = request.method() === "POST" ? request.postDataJSON() ?? {} : {};
     const step = pathname.replace("/api/telegram", "").replace("/", "");
@@ -265,9 +298,12 @@ export class FakeBackend {
     const body = request.method() === "POST" ? request.postDataJSON() ?? {} : {};
     if (pathname === "/api/cleanup") return route.fulfill({ json: { scan: this.cleanupScan } });
     if (pathname === "/api/cleanup/summary") return route.fulfill({ json: this.cleanupSummary() });
+    if (pathname === "/api/cleanup/scan/progress") return route.fulfill({ json: this.scanProgress });
     if (pathname === "/api/cleanup/scan") {
-      this.cleanupScan = this.nextScan ?? this.cleanupScan;
-      return route.fulfill({ json: this.cleanupScan });
+      return Promise.resolve(this.scanGate).then(() => {
+        this.cleanupScan = this.nextScan ?? this.cleanupScan;
+        return route.fulfill({ json: this.cleanupScan });
+      });
     }
     if (pathname === "/api/cleanup/ignore") {
       this.cleanupRequests.push({ route: "ignore", body });
@@ -354,9 +390,11 @@ export class FakeBackend {
       const action = this.cleanupActions.find((a) => a.id === decodeURIComponent(undo[1]));
       // A test sets `cleanupUndoRequests` to make a batch take several requests, as a big one does.
       this.cleanupUndoCalls[undo[1]] = (this.cleanupUndoCalls[undo[1]] ?? 0) + 1;
-      if (this.cleanupUndoCalls[undo[1]] < this.cleanupUndoRequests) return route.fulfill({ json: { ok: true, remaining: this.cleanupUndoRequests - this.cleanupUndoCalls[undo[1]] } });
-      if (action) action.undone = true;
-      return route.fulfill({ json: { ok: true } });
+      const call = this.cleanupUndoCalls[undo[1]];
+      const answer = call < this.cleanupUndoRequests ? { ok: true, remaining: this.cleanupUndoRequests - call, total: this.cleanupUndoRequests } : { ok: true };
+      if (!("remaining" in answer) && action) action.undone = true;
+      const gate = this.cleanupUndoGate?.after === call ? this.cleanupUndoGate.promise : undefined;
+      return gate ? gate.then(() => route.fulfill({ json: answer })) : route.fulfill({ json: answer });
     }
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   }

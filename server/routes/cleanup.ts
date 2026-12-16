@@ -2,7 +2,8 @@ import express, { Request, Response } from "express";
 import { RateLimiter } from "limiter";
 import { CountryCode } from "libphonenumber-js";
 
-import { CleanupScan, CleanupSummary, DuplicateGroup, MergeBatchPreview, MergeBatchRequest, MergeBatchResult, MergeRequest } from "../../interfaces/api";
+import { CleanupScan, CleanupSummary, DuplicateGroup, MergeBatchPreview, MergeBatchRequest, MergeBatchResult, MergeRequest, ScanProgress } from "../../interfaces/api";
+import { hold, isHeld } from "../src/busy";
 import { deleteFromCache, getFromCache, setInCache } from "../src/cache";
 import { getKeptPhotos } from "../src/contacts/keptPhotos";
 import { getPlaceholders, isPlaceholder } from "../src/contacts/placeholders";
@@ -81,13 +82,23 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
     res.send(summary(getScan(req.sessionID)));
   });
 
+  // How far the running scan has read the address book, for the page's counter; none when no scan runs.
+  router.get("/cleanup/scan/progress", (req: Request, res: Response) => {
+    res.json(getFromCache(req.sessionID, "scan_progress") ?? null);
+  });
+
   router.post("/cleanup/scan", async (req: Request, res: Response) => {
     if (!jsonOnly(req, res)) return;
     const api = google(req, res);
     if (!api) return;
+    const sessionId = req.sessionID;
+    // Two scans would share one counter.
+    if (isHeld(sessionId, "scan")) return res.status(409).send({ error: "busy" });
+    const release = hold(sessionId, "scan");
     try {
-      const prefs = getPrefs(req.sessionID);
-      const contacts = (await api.list()).filter((p) => p.resourceName).map(toCleanupContact);
+      const prefs = getPrefs(sessionId);
+      setInCache(sessionId, "scan_progress", { read: 0 } satisfies ScanProgress);
+      const contacts = (await api.list((read, total) => setInCache(sessionId, "scan_progress", { read, total } satisfies ScanProgress))).filter((p) => p.resourceName).map(toCleanupContact);
       const scan = scanContacts(contacts, {
         region: region(req),
         ignoredPairs: new Set(prefs.ignoredPairs),
@@ -99,6 +110,9 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
     } catch (e) {
       console.error("Scanning contacts failed:", e);
       res.status(502).send({ error: "google_unavailable" });
+    } finally {
+      deleteFromCache(sessionId, "scan_progress");
+      release();
     }
   });
 
@@ -424,6 +438,8 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
     if (getFromCache(req.sessionID, "cleanup_busy")) return res.status(409).send({ error: "busy" });
     const sessionId = req.sessionID;
     let remaining = action.kind === "mergeBatch" ? action.backup.merges.filter((b) => b.steps.updated || b.steps.photo || b.steps.deleted.length).length : 0;
+    // What this request started with: the page's counter reads "n of total" from the first answer.
+    const total = remaining;
     setInCache(sessionId, "cleanup_busy", true);
     try {
       // A deletion is undone like the deleting half of a merge.
@@ -455,7 +471,7 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
       saveAction(sessionId, action);
       const scan = getScan(sessionId);
       if (scan) scan.stale = true;
-      res.send(remaining ? { ok: true, remaining } : { ok: true });
+      res.send(remaining ? { ok: true, remaining, total } : { ok: true });
     } catch (e) {
       console.error(`Undoing ${action.id} failed:`, e);
       res.status(502).send({ error: "google_unavailable", detail: googleDetail(e) });

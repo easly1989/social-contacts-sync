@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { CircleCheck, Copy, Globe, Phone, RefreshCw, Sparkles, TriangleAlert } from "lucide-vue-next";
 
@@ -10,24 +10,29 @@ import DuplicatesTable from "../../components/cleanup/DuplicatesTable.vue";
 import MergePanel from "../../components/cleanup/MergePanel.vue";
 import MergePreview from "../../components/cleanup/MergePreview.vue";
 import SharedNumberCard from "../../components/cleanup/SharedNumberCard.vue";
+import WaitProgress from "../../components/WaitProgress.vue";
 import { api, ApiError, withGoogleDetail } from "../../api";
+import { announce } from "../../notify";
 import { browserRegion, cleanupSummary } from "../../cleanupState";
+import { cleanupUndo, undoCleanupAction } from "../../cleanupUndo";
 import { number, relativeTime } from "../../format";
-import { CleanupScan, MergeBatchResult, MissingCountryCode } from "../../../../interfaces/api";
+import { CleanupScan, MergeBatchResult, MissingCountryCode, ScanProgress } from "../../../../interfaces/api";
 
 // Mockup 4 in issue #8 (issues #28 and #30).
 type Tab = "duplicates" | "shared" | "missing";
 const { locale, t } = useI18n();
 const scan = ref<CleanupScan | null>();
 const scanning = ref(false);
-const scanError = ref(false);
+const scanError = ref<string>();
+/** The server refused a second scan: a note, not a failure. */
+const scanBusy = ref(false);
 const tab = ref<Tab>("duplicates");
 /** The group open in the merge table, and the contact the duplicates table chose to keep. */
 const reviewing = ref<{ groupId: string; keepId: string }>();
 /** The groups the merge preview is about. */
 const batch = ref<{ groupId: string; keepId: string }[]>();
 /** The last change, with undo: a merge, many merges, a kept number or fixed country codes. */
-const done = ref<{ message: string; undoneMessage: string; actionId: string; undone?: boolean; undoing?: boolean }>();
+const done = ref<{ message: string; undoneMessage: string; actionId: string; undone?: boolean; groups?: number }>();
 const busy = ref(false);
 const actionError = ref<string>();
 
@@ -45,17 +50,43 @@ function syncSummary(): void {
     : undefined;
 }
 
+// The scan reads the address book a page at a time: the server says how far it is, once a second (issue #121).
+const scanProgress = ref<ScanProgress | null>(null);
+const scanStartedAt = ref(0);
+let scanPoll: number | undefined;
+// Google's pages hold 1000 contacts: the pace is known from the second page on. Everything read: the duplicates are being looked for.
+const scanFinding = computed(() => Boolean(scanProgress.value?.total && scanProgress.value.read >= scanProgress.value.total));
+const noScanEstimate = computed(() => (scanProgress.value?.read ?? 0) < 2000 || scanFinding.value);
+const scanTotal = computed(() => (scanFinding.value ? undefined : scanProgress.value?.total));
+const scanText = computed(() => {
+  const p = scanProgress.value;
+  if (!p?.read) return t("cleanup.scanStarting");
+  if (scanFinding.value) return t("cleanup.scanFinding");
+  return p.total ? t("cleanup.scanReading", { read: number(p.read, locale.value), total: number(p.total, locale.value) }) : t("cleanup.scanReadingCount", { read: number(p.read, locale.value) });
+});
+
 async function runScan(): Promise<void> {
   scanning.value = true;
-  scanError.value = false;
+  scanError.value = undefined;
+  scanBusy.value = false;
+  scanProgress.value = null;
+  scanStartedAt.value = Date.now();
+  announce(t("cleanup.scanStarting"));
+  scanPoll = window.setInterval(async () => {
+    const progress = await api.scanProgress().catch(() => null);
+    if (scanning.value) scanProgress.value = progress;
+  }, 1000);
   try {
     scan.value = await api.scan(browserRegion());
     reviewing.value = undefined;
     done.value = undefined;
     syncSummary();
-  } catch {
-    scanError.value = true;
+  } catch (e) {
+    // Another scan of this session is still running: its counter is the one on the page.
+    scanBusy.value = e instanceof ApiError && e.status === 409;
+    scanError.value = t(scanBusy.value ? "cleanup.scanBusy" : "cleanup.scanError");
   }
+  window.clearInterval(scanPoll);
   scanning.value = false;
 }
 
@@ -74,7 +105,7 @@ function onMerged(actionId: string): void {
 /** The server's scan after a batch: it dropped the merged groups and the contacts they deleted. */
 async function onBatchMerged(result: MergeBatchResult): Promise<void> {
   batch.value = undefined;
-  if (result.actionId) done.value = { message: t("cleanup.batchMerged", { groups: t("cleanup.previewGroups", result.merged), contacts: t("cleanup.previewRemoved", result.removed) }), undoneMessage: t("cleanup.batchUndone"), actionId: result.actionId };
+  if (result.actionId) done.value = { message: t("cleanup.batchMerged", { groups: t("cleanup.previewGroups", result.merged), contacts: t("cleanup.previewRemoved", result.removed) }), undoneMessage: t("cleanup.batchUndone"), actionId: result.actionId, groups: result.merged };
   actionError.value = result.skipped.length ? t("cleanup.batchSkipped", result.skipped.length) : undefined;
   await refreshScan();
 }
@@ -194,19 +225,17 @@ const markGroupsShared = (groupIds: string[]) =>
 
 async function undoDone(): Promise<void> {
   const m = done.value!;
-  m.undoing = true;
-  try {
-    await api.undoCleanup(m.actionId);
-    m.undone = true;
-    scan.value!.stale = true;
-  } finally {
-    m.undoing = false;
-  }
+  await undoCleanupAction(m.actionId, m.groups);
+  m.undone = true;
+  scan.value!.stale = true;
 }
+/** The count of the undo running for the last change. */
+const undoProgress = computed(() => (done.value && cleanupUndo.value?.actionId === done.value.actionId ? cleanupUndo.value : undefined));
 
 onMounted(async () => {
   scan.value = (await api.cleanup().catch(() => ({ scan: null }))).scan;
 });
+onUnmounted(() => window.clearInterval(scanPoll));
 </script>
 
 <template>
@@ -224,19 +253,35 @@ onMounted(async () => {
       <div class="mx-auto grid size-14 place-items-center rounded-2xl bg-secondary/10 text-secondary"><Sparkles class="size-7" /></div>
       <h2 class="mt-5 text-lg font-semibold">{{ $t("cleanup.introTitle") }}</h2>
       <p class="mt-2 text-sm text-base-content/70">{{ $t("cleanup.introText") }}</p>
-      <p v-if="scanError" class="mt-4 text-sm text-error">{{ $t("cleanup.scanError") }}</p>
+      <p v-if="scanError" class="mt-4 text-sm" :class="scanBusy ? 'text-base-content/60' : 'text-error'">{{ scanError }}</p>
       <button type="button" class="btn btn-primary mt-6" :disabled="scanning" @click="runScan">
-        <span v-if="scanning" class="loading loading-spinner loading-sm"></span><RefreshCw v-else class="size-4" />
+        <RefreshCw class="size-4" :class="{ 'animate-spin motion-reduce:animate-none': scanning }" />
         {{ scanning ? $t("cleanup.scanning") : $t("cleanup.scan") }}
       </button>
+      <WaitProgress v-if="scanning" class="mt-5" :done="scanProgress?.read ?? 0" :total="scanTotal" :started-at="scanStartedAt" :no-estimate="noScanEstimate" :text="scanText" />
     </section>
 
     <template v-else>
-      <div v-if="scanError" class="alert alert-error mb-4 text-sm" role="alert">{{ $t("cleanup.scanError") }}</div>
+      <div v-if="scanning" class="mb-4 rounded-box border border-base-300 bg-base-100 p-4">
+        <WaitProgress :done="scanProgress?.read ?? 0" :total="scanTotal" :started-at="scanStartedAt" :no-estimate="noScanEstimate" :text="scanText" />
+      </div>
+      <div v-if="scanError" class="alert mb-4 text-sm" :class="{ 'alert-error': !scanBusy }" :role="scanBusy ? 'status' : 'alert'">{{ scanError }}</div>
       <div v-if="done" class="alert mb-4 text-sm" :class="done.undone ? '' : 'alert-success alert-soft'" role="status">
         <CircleCheck class="size-4" />
-        <span class="flex-1">{{ done.undone ? done.undoneMessage : done.message }}</span>
-        <button v-if="!done.undone" type="button" class="btn btn-ghost btn-xs" :disabled="done.undoing" @click="undoDone">{{ $t("report.undo") }}</button>
+        <!-- While the undo runs, its count takes the place of the message: the banner keeps its size. -->
+        <WaitProgress
+          v-if="undoProgress"
+          class="flex-1"
+          :done="undoProgress.done"
+          :total="undoProgress.total"
+          :started-at="undoProgress.startedAt"
+          :text="undoProgress.total ? $t('wait.undoingCount', { done: number(undoProgress.done, locale), total: number(undoProgress.total, locale) }) : $t('wait.undoing')"
+        />
+        <span v-else class="flex-1">{{ done.undone ? done.undoneMessage : done.message }}</span>
+        <button v-if="!done.undone && !undoProgress" type="button" class="btn btn-ghost btn-xs" :disabled="Boolean(cleanupUndo)" @click="undoDone">{{ $t("report.undo") }}</button>
+      </div>
+      <div v-else-if="cleanupUndo" class="mb-4 rounded-box border border-base-300 bg-base-100 p-4">
+        <WaitProgress :done="cleanupUndo.done" :total="cleanupUndo.total" :started-at="cleanupUndo.startedAt" :text="cleanupUndo.total ? $t('wait.undoingCount', { done: number(cleanupUndo.done, locale), total: number(cleanupUndo.total, locale) }) : $t('wait.undoing')" />
       </div>
       <div v-if="actionError" class="alert alert-error alert-soft mb-4 text-sm" role="alert">{{ actionError }}</div>
       <div v-if="scan.stale && !done?.undone" class="alert alert-warning alert-soft mb-4 text-sm" role="status">
@@ -265,7 +310,7 @@ onMounted(async () => {
         <DuplicatesTable
           v-if="scan.duplicates.length"
           :scan="scan"
-          :busy="busy"
+          :busy="busy || Boolean(cleanupUndo)"
           @review="(groupId, keepId) => (reviewing = { groupId, keepId })"
           @merge="(groups) => (batch = groups)"
           @not-duplicates="notDuplicatesMany"

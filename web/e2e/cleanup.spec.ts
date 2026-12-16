@@ -226,12 +226,13 @@ test("dashboard and history after a merge", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await screenshot(page, "43-history-batch-dark");
   await page.emulateMedia({ colorScheme: "light" });
-  page.once("dialog", (dialog) => dialog.accept());
+  const confirmUndo = () => page.getByTestId("undo-confirm").getByRole("button", { name: "Undo", exact: true }).click();
   await batch.getByRole("button", { name: "Undo" }).click();
+  await confirmUndo();
   await expect(batch.getByText("Undone")).toBeVisible();
   expect(backend.cleanupActions[0].undone).toBe(true);
-  page.once("dialog", (dialog) => dialog.accept());
   await history.getByRole("row", { name: /Merged Elena Conti/ }).getByRole("button", { name: "Undo" }).click();
+  await confirmUndo();
   await expect(history.getByRole("row", { name: /Merged Elena Conti/ }).getByText("Undone")).toBeVisible();
   expect(backend.cleanupActions[3].undone).toBe(true);
 });
@@ -374,9 +375,9 @@ test("a large batch is sent in chunks of about 40 contacts into one History entr
 
   // The server undoes a few groups a request: the page asks again until it is done.
   backend.cleanupUndoRequests = 3;
-  page.once("dialog", (dialog) => dialog.accept());
   await page.goto("/app/history");
   await page.getByRole("button", { name: "Undo" }).first().click();
+  await page.getByTestId("undo-confirm").getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByText("Undone").first()).toBeVisible();
   expect(backend.cleanupUndoCalls["merge-batch-1"]).toBe(3);
 });

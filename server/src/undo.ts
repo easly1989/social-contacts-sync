@@ -19,34 +19,58 @@ const undoable = (r: ContactResult) => r.outcome === "added" || r.outcome === "r
  * photos it replaced are restored with the source they followed, profile
  * links it saved are removed. Returns how many entries were undone.
  * `indexes` limits it to some results; entries already undone are skipped.
+ * A contact whose photo is marked as kept (`isKept`) keeps its photo: the entry
+ * is marked `undoKept` and counts as handled. An entry that fails is marked
+ * `undoFailed` and the rest go on; asking again tries it again.
  */
 export async function undoRun(
   run: RunRecord,
   previousPhoto: (index: number) => Base64 | undefined,
   target: UndoTarget,
-  options: { indexes?: number[]; beforeWrite?: () => Promise<void>; onUndone?: () => void } = {}
+  options: { indexes?: number[]; isKept?: (contactId: string) => boolean; beforeWrite?: () => Promise<void>; onUndone?: () => void } = {}
 ): Promise<number> {
   let undone = 0;
   const indexes = options.indexes ?? run.results.map((_, i) => i);
+  // An earlier failure is tried again: until it is, it isn't taken for handled.
+  let cleared = false;
+  for (const index of indexes) {
+    if (run.results[index]?.undoFailed) {
+      delete run.results[index].undoFailed;
+      cleared = true;
+    }
+  }
+  if (cleared) options.onUndone?.();
   for (const index of indexes) {
     const result = run.results[index];
-    if (!result || result.undone || !undoable(result)) continue;
-    const previous = result.outcome === "replaced" ? previousPhoto(index) : undefined;
-    if (result.outcome === "replaced" && !previous) continue; // nothing to restore
-    if (result.outcome !== "linked") {
-      await options.beforeWrite?.();
-      if (previous) await target.setPhoto(result.contactId, previous);
-      else await target.deletePhoto(result.contactId);
-      // A pin on the source that sent this photo would bring it back at the next sync (issue #78).
-      const pin = result.previousPin;
-      target.restorePin?.(result.contactId, pin && pin.source === result.source && pin.matchedBy === result.matchedBy ? null : pin);
+    if (!result || result.undone || result.undoKept || !undoable(result)) continue;
+    try {
+      const previous = result.outcome === "replaced" ? previousPhoto(index) : undefined;
+      if (result.outcome === "replaced" && !previous) continue; // nothing to restore
+      // A kept photo stays as it is, but the profile links the entry saved still come off.
+      const kept = result.outcome !== "linked" && Boolean(options.isKept?.(result.contactId));
+      if (result.outcome !== "linked" && !kept) {
+        await options.beforeWrite?.();
+        if (previous) await target.setPhoto(result.contactId, previous);
+        else await target.deletePhoto(result.contactId);
+        // A pin on the source that sent this photo would bring it back at the next sync (issue #78).
+        const pin = result.previousPin;
+        target.restorePin?.(result.contactId, pin && pin.source === result.source && pin.matchedBy === result.matchedBy ? null : pin);
+      }
+      for (const url of [result.addedLink, ...(result.profiles ?? []).filter((p) => p.added).map((p) => p.url)]) if (url) await target.removeLink?.(result.contactId, url);
+      if (kept) result.undoKept = true;
+      else {
+        result.undone = true;
+        target.afterUndo?.(result);
+        undone++;
+      }
+    } catch (e) {
+      console.error(`Undoing ${result.contactId} failed:`, e);
+      delete result.undone;
+      delete result.undoKept;
+      result.undoFailed = true;
     }
-    for (const url of [result.addedLink, ...(result.profiles ?? []).filter((p) => p.added).map((p) => p.url)]) if (url) await target.removeLink?.(result.contactId, url);
-    result.undone = true;
-    target.afterUndo?.(result);
-    undone++;
     options.onUndone?.();
   }
-  if (run.results.every((r) => r.undone || !undoable(r))) run.undone = true;
+  if (run.results.every((r) => r.undone || r.undoKept || !undoable(r))) run.undone = true;
   return undone;
 }

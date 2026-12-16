@@ -104,8 +104,10 @@ test("a sync already running is shown, not started twice, and the server's busy 
   await page.getByTestId("sync-now").click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   await backend.send(EventType.SyncProgress, { progress: 10, syncCount: 0, totalContacts: 10, checked: 1, phase: "photos", counters: counters({}) });
+  // The one counter of the wait is still there: how many contacts were checked.
+  await expect(page.getByText("Checked 1 of 10 contacts")).toBeVisible();
   await page.getByRole("link", { name: "Dashboard" }).first().click();
-  await expect(page.getByTestId("sync-now")).toHaveText("Syncing 10%");
+  await expect(page.getByTestId("sync-now")).toHaveText("Syncing…");
   // The accent is for starting one: while it runs the button is neutral.
   await expect(page.getByTestId("sync-now")).not.toHaveClass(/btn-primary/);
   await expect(page.getByTestId("sync-now")).toHaveAttribute("aria-busy", "true");

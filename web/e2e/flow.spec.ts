@@ -108,7 +108,8 @@ test("full flow: WhatsApp QR, Google sign-in, sync options, progress, done", asy
   await expect(page.getByTestId("count-queued")).toContainText("3");
   await expect(page.getByTestId("count-errors")).toContainText("1");
   // The stepper says how far the sync is, from any step.
-  await expect(page.getByTestId("wizard-step-run")).toContainText("40%");
+  await expect(page.getByTestId("wizard-step-run")).toContainText("Syncing…");
+  await expect(page.getByTestId("wizard-step-run")).not.toContainText("%");
   const justApplied = page.getByRole("list", { name: "Just applied" });
   await expect(justApplied.getByRole("listitem")).toHaveCount(8);
   await expect(justApplied.getByRole("listitem").first()).toContainText("Francesco Greco");
@@ -128,7 +129,7 @@ test("full flow: WhatsApp QR, Google sign-in, sync options, progress, done", asy
   await expect(page.getByText("12 photos applied · 3 in review")).toBeVisible();
   await page.getByTestId("wizard-step-run").click();
   await expect(page.getByRole("heading", { name: "Sync complete" })).toBeVisible();
-  await expect(page.getByTestId("run-progress").getByRole("status")).toHaveText("12 applied, 3 to review, 7 without a photo, 1 errors.");
+  await expect(page.getByTestId("run-progress").getByRole("status")).toHaveText("12 applied, 3 to review, 7 without a photo, 1 error.");
   await expect(page.getByRole("link", { name: "Open the report" })).toHaveAttribute("href", "/app/history/run-1");
   await screenshot(page, "06-sync-complete");
 

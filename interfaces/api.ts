@@ -119,6 +119,10 @@ export interface ContactResult {
   error?: string;
   /** The photo was put back as it was before this run. */
   undone?: boolean;
+  /** An undo left this entry as it is: the contact's photo is marked as kept, so the app never changes it. */
+  undoKept?: boolean;
+  /** The last undo of this entry failed (Google refused or the link failed); it can be tried again. */
+  undoFailed?: boolean;
   hasPrevious?: boolean;
   hasPhoto?: boolean;
   /** A profile link this run saved on the contact; undo removes it. */
@@ -341,6 +345,12 @@ export interface CleanupScan {
   stale?: boolean;
   /** Numbers the user marked as shared (E.164): skipped by syncs. */
   markedShared?: string[];
+}
+
+/** GET /api/cleanup/scan/progress while a scan runs: contacts read so far, out of Google's total once it is known. */
+export interface ScanProgress {
+  read: number;
+  total?: number;
 }
 
 export interface CleanupSummary {

@@ -15,6 +15,7 @@ import { number } from "../../format";
 import { socialLogins } from "../../loginSearch";
 import { loadReviewCount, reviewCount } from "../../reviewState";
 import { undoing } from "../../bulkState";
+import { runUndo } from "../../runUndo";
 import { run, running } from "../../runState";
 import { signInAgainIfNeeded } from "../../signInAgain";
 import { notify, notifyError } from "../../toasts";
@@ -117,9 +118,8 @@ watch(
 );
 
 // Review writes the address book in bulk, or an undo of it runs: a sync would work from older photos (issue #118).
-const blocked = computed(() => Boolean(overview.value?.bulk?.running) || Boolean(undoing.value));
+const blocked = computed(() => Boolean(overview.value?.bulk?.running) || Boolean(undoing.value) || Boolean(runUndo.value));
 const count = (key: Step) => (key === "review" ? overview.value?.suggestions.length : undefined);
-const runLabel = computed(() => (running.value ? `${Math.floor(run.progress)}%` : ""));
 const menuOpen = ref(false);
 </script>
 
@@ -148,8 +148,7 @@ const menuOpen = ref(false);
                   class="grid size-6 place-items-center rounded-full border text-xs font-semibold"
                   :class="key === step ? 'border-base-content bg-base-content text-base-100' : i < index ? 'border-base-content/40 text-base-content' : 'border-base-300'"
                   >{{ i + 1 }}</span
-                >{{ $t(`wizard.steps.${key}`) }}<span v-if="count(key)" class="badge badge-sm border-0 bg-base-content text-base-100">{{ number(count(key)!, locale) }}</span
-                ><span v-if="key === 'run' && runLabel" class="text-xs font-semibold">{{ runLabel }}</span>
+                >{{ $t(key === "run" && running ? "syncNow.running" : `wizard.steps.${key}`) }}<span v-if="count(key)" class="badge badge-sm border-0 bg-base-content text-base-100">{{ number(count(key)!, locale) }}</span>
               </button>
             </li>
           </template>

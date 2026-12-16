@@ -4,9 +4,11 @@ import { useI18n } from "vue-i18n";
 import { Globe, GitMerge, ListChecks, Phone, RefreshCw, Trash2, Undo2 } from "lucide-vue-next";
 
 import AppShell from "../../components/AppShell.vue";
+import ConfirmDialog from "../../components/ConfirmDialog.vue";
 import SourceBadge from "../../components/SourceBadge.vue";
 import { api } from "../../api";
-import { dateTime, duration } from "../../format";
+import { cleanupUndo, undoCleanupAction } from "../../cleanupUndo";
+import { dateTime, duration, number } from "../../format";
 import { linkNetworks } from "../../profileLinks";
 import { networkInfo } from "../../profileNetworks";
 import { CleanupActionSummary, RunRecord, RunSummary } from "../../../../interfaces/api";
@@ -15,28 +17,25 @@ import { CleanupActionSummary, RunRecord, RunSummary } from "../../../../interfa
 const { locale, t } = useI18n();
 const runs = ref<RunSummary[]>();
 const actions = ref<CleanupActionSummary[]>([]);
-const undoing = ref<string>();
-/** Groups of a batch still to undo, once the first request is back. */
-const undoLeft = ref<number>();
-
-async function undo(action: CleanupActionSummary): Promise<void> {
-  const question =
-    action.kind === "merge"
+// Asked inside the app, like Undo all (issue #121).
+const asking = ref<CleanupActionSummary>();
+const question = computed(() => {
+  const action = asking.value;
+  return !action
+    ? ""
+    : action.kind === "merge"
       ? t("history.undoMergeConfirm", { name: action.title })
       : action.kind === "mergeBatch"
         ? t("history.undoBatchConfirm")
         : action.kind === "delete"
           ? t("history.undoDeleteConfirm", action.contacts)
           : t("history.undoNumbersConfirm");
-  if (!window.confirm(question)) return;
-  undoing.value = action.id;
-  try {
-    await api.undoCleanup(action.id, (left) => (undoLeft.value = left));
-    action.undone = true;
-  } finally {
-    undoing.value = undefined;
-    undoLeft.value = undefined;
-  }
+});
+async function undo(action: CleanupActionSummary): Promise<void> {
+  asking.value = undefined;
+  // A batch is undone group by group, so its count is known from the start; the others are one request.
+  await undoCleanupAction(action.id, action.kind === "mergeBatch" ? Number(action.title) : 0);
+  action.undone = true;
 }
 
 // Syncs and Review entries (issue #84), and the profiles linked in To review.
@@ -164,7 +163,7 @@ onUnmounted(() => window.clearInterval(poll));
             <td><div class="flex flex-wrap gap-1"><SourceBadge v-for="s in run.sources" :key="s" :source="s" /></div></td>
             <td>
               <b v-if="run.mode === 'session'" class="text-success">{{ $t("history.reviewResult", run.totalContacts) }}</b>
-              <b v-else class="text-success">{{ $t("history.resultText", { added: run.counters.added + run.counters.replaced, errors: run.counters.errors }) }}</b>
+              <b v-else class="text-success">{{ $t("history.resultText", { added: run.counters.added + run.counters.replaced, errors: $t("lastSync.errors", { count: run.counters.errors }, run.counters.errors) }) }}</b>
               <span v-if="run.undone" class="badge badge-ghost badge-sm ml-2">{{ $t("history.undone") }}</span>
               <span v-else-if="run.cancelled" class="badge badge-ghost badge-sm ml-2">{{ $t("history.stopped") }}</span>
             </td>
@@ -205,11 +204,20 @@ onUnmounted(() => window.clearInterval(poll));
               <span v-else-if="action.incomplete" class="badge badge-warning badge-soft badge-sm">{{ $t("history.incomplete") }}</span>
             </td>
             <td class="text-right">
-              <button v-if="!action.undone" type="button" class="btn btn-ghost btn-xs" :disabled="undoing === action.id" @click="undo(action)">{{ undoing === action.id && undoLeft ? $t("history.undoingLeft", undoLeft) : $t("report.undo") }}</button>
+              <template v-if="!action.undone">
+                <span v-if="cleanupUndo?.actionId === action.id" class="mr-2 text-xs text-base-content/70" data-testid="history-undo-count">
+                  {{ cleanupUndo.total ? $t("wait.undoingCount", { done: number(cleanupUndo.done, locale), total: number(cleanupUndo.total, locale) }) : $t("wait.undoing") }}
+                </span>
+                <button type="button" class="btn btn-ghost btn-xs" :disabled="Boolean(cleanupUndo)" @click="asking = action">{{ $t("report.undo") }}</button>
+              </template>
             </td>
           </tr>
         </tbody>
       </table>
     </section>
+    <ConfirmDialog v-if="asking" :title="$t('history.undoTitle')" :confirm="$t('report.undo')" @close="asking = undefined" @confirm="undo(asking!)">
+      <p>{{ question }}</p>
+      <p>{{ $t("lastSync.confirmNothing") }}</p>
+    </ConfirmDialog>
   </AppShell>
 </template>
