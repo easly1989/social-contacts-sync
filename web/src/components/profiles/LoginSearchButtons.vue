@@ -5,7 +5,6 @@ import { LogIn } from "lucide-vue-next";
 
 import BrandIcon from "../BrandIcon.vue";
 import { api } from "../../api";
-import { brandColors } from "../../brands";
 import { confirmLoginSearch, loginSearchNetworks, signedIn, socialLogins } from "../../loginSearch";
 import { networkInfo } from "../../profileNetworks";
 import { notifyError } from "../../toasts";
@@ -51,14 +50,13 @@ async function signIn(network: SocialNetwork): Promise<void> {
         <button
           v-if="signedIn(network)"
           type="button"
-          class="btn btn-sm border-0 text-white"
-          :style="{ background: brandColors[network] }"
+          class="btn btn-outline btn-sm max-sm:h-11"
           :disabled="disabled || Boolean(busy)"
           @click="search(network)"
         >
           <span v-if="busy === network" class="loading loading-spinner loading-xs"></span><BrandIcon v-else :brand="network" class="size-3.5" />{{ $t("sync.search.on", { network: networkInfo[network].name }) }}
         </button>
-        <button v-else type="button" class="btn btn-sm" :disabled="disabled || Boolean(busy)" @click="signIn(network)">
+        <button v-else type="button" class="btn btn-sm max-sm:h-11" :disabled="disabled || Boolean(busy)" @click="signIn(network)">
           <span v-if="busy === network" class="loading loading-spinner loading-xs"></span><LogIn v-else class="size-3.5" />{{ $t("sync.search.signIn", { network: networkInfo[network].name }) }}
         </button>
       </template>

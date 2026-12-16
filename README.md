@@ -63,7 +63,8 @@
   - *No candidates*: search a profile, look up a link, or upload a photo. What a
     search finds stays on the card, each profile with its photo, and one
     *Confirm* links it and sets the photo.
-  - *Preferred source for all* (WhatsApp, Telegram or Gravatar) picks that
+  - *Preferred source for all* (WhatsApp, Telegram or Gravatar; the first of your
+    source order until you pick another, with a way back) picks that
     source's photo wherever a contact has one. Search by name, or select many
     cards and confirm them in one go.
 

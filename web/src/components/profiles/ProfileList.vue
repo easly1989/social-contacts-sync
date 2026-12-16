@@ -130,30 +130,30 @@ async function noneSelected(): Promise<void> {
   <div class="space-y-3 outline-none" data-testid="profile-list" :tabindex="keys ? -1 : undefined" @keydown="keys && onKey($event)">
     <div class="sticky top-0 z-10 flex flex-wrap items-center gap-3 rounded-box border border-base-300 bg-base-100 px-4 py-2.5 shadow-sm">
       <label class="flex items-center gap-2 text-sm font-medium">
-        <input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="allSelected" :disabled="running" @change="selectAll(($event.target as HTMLInputElement).checked)" />{{ $t("profiles.list.selectAll") }}
+        <input type="checkbox" class="checkbox checkbox-sm" :checked="allSelected" :disabled="running" @change="selectAll(($event.target as HTMLInputElement).checked)" />{{ $t("profiles.list.selectAll") }}
       </label>
-      <span class="text-sm text-base-content/60">{{ $t("profiles.list.selected", { selected: number(selected.size, locale), total: number(queue.length, locale) }) }}</span>
+      <span class="text-sm text-base-content/70">{{ $t("profiles.list.selected", { selected: number(selected.size, locale), total: number(queue.length, locale) }) }}</span>
       <span class="flex-1"></span>
       <template v-if="searching && loginSearch">
         <div class="w-72 max-w-full" data-testid="login-search-progress">
-          <div class="text-xs text-base-content/60">{{ $t("sync.search.progress", { done: loginSearch.done, total: loginSearch.total }) }}</div>
+          <div class="text-xs text-base-content/70">{{ $t("sync.search.progress", { done: loginSearch.done, total: loginSearch.total }) }}</div>
           <progress class="progress progress-primary h-1.5 w-full" :value="loginSearch.done" :max="loginSearch.total || 1"></progress>
         </div>
-        <button type="button" class="btn btn-sm" @click="stopSearch"><Square class="size-4" />{{ $t("profiles.sources.stop") }}</button>
+        <button type="button" class="btn btn-sm max-sm:h-11" @click="stopSearch"><Square class="size-4" />{{ $t("profiles.sources.stop") }}</button>
       </template>
       <template v-else-if="running && bulk">
         <div class="w-72 max-w-full" data-testid="bulk-progress">
-          <div class="text-xs text-base-content/60">{{ $t("profiles.list.linking", { done: bulk.done, total: bulk.total }) }}</div>
+          <div class="text-xs text-base-content/70">{{ $t("profiles.list.linking", { done: bulk.done, total: bulk.total }) }}</div>
           <progress class="progress progress-primary h-1.5 w-full" :value="bulk.done" :max="bulk.total || 1"></progress>
         </div>
-        <button type="button" class="btn btn-sm" @click="stop"><Square class="size-4" />{{ $t("profiles.sources.stop") }}</button>
+        <button type="button" class="btn btn-sm max-sm:h-11" @click="stop"><Square class="size-4" />{{ $t("profiles.sources.stop") }}</button>
       </template>
       <template v-else>
-        <button v-if="searchNetworks.length" type="button" class="btn btn-ghost btn-sm" :title="$t('sync.search.selectedHint')" :disabled="!chosen.length" @click="searchSelected">
+        <button v-if="searchNetworks.length" type="button" class="btn btn-ghost btn-sm max-sm:h-11" :title="$t('sync.search.selectedHint')" :disabled="!chosen.length" @click="searchSelected">
           <Search class="size-4" />{{ $t("sync.search.selected") }}
         </button>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="!chosen.length" @click="noneSelected">{{ mode === "search" ? $t("sync.card.noPhoto") : $t("profiles.none") }}</button>
-        <button v-if="mode !== 'search'" type="button" class="btn btn-primary btn-sm" :disabled="!toLink.length" @click="linkSelected">
+        <button type="button" class="btn btn-ghost btn-sm max-sm:h-11" :disabled="!chosen.length" @click="noneSelected">{{ mode === "search" ? $t("sync.card.noPhoto") : $t("profiles.none") }}</button>
+        <button v-if="mode !== 'search'" type="button" class="btn btn-sm max-sm:h-11" :disabled="!toLink.length" @click="linkSelected">
           <Check class="size-4" />{{ $t("sync.confirmSelected", { count: number(toLink.length, locale) }, toLink.length) }}
         </button>
       </template>
@@ -176,7 +176,7 @@ async function noneSelected(): Promise<void> {
       @done="emit('changed')"
     />
     <div v-if="queue.length > shown" class="text-center">
-      <button type="button" class="btn btn-ghost btn-sm" @click="shown += pageSize">{{ $t("profiles.list.more", { count: Math.min(pageSize, queue.length - shown) }) }}</button>
+      <button type="button" class="btn btn-ghost btn-sm max-sm:h-11" @click="shown += pageSize">{{ $t("profiles.list.more", { count: Math.min(pageSize, queue.length - shown) }) }}</button>
     </div>
   </div>
 </template>

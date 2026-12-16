@@ -14,6 +14,8 @@ test.beforeEach(async ({ page }) => {
   await backend.install();
 });
 
+/** The preferred source is WhatsApp until chosen otherwise, so a card with a WhatsApp photo among several is safe; a test about cards to look at starts with none. */
+const withoutPreferredSource = (page: Page) => page.addInitScript(() => localStorage.setItem("scs-preferred-source", "none"));
 const step = (page: Page, name: string) => page.getByTestId("wizard-steps").getByTestId(`wizard-step-${name}`);
 
 const readAt = "2026-10-15T09:00:00.000Z";
@@ -56,7 +58,7 @@ test("one inbox, three groups and one count: Safe, To look at, No candidates (is
     safeCard("ar", "Anna Rossi", 1),
     photoCard("mb", "Marco Bianchi", ["whatsapp"], { hasPhoto: true, placeholder: true, photoUrl: "/api/e2e-photos/7" }),
     photoCard("lv", "Luca Verdi", ["gravatar"]),
-    photoCard("sg", "Sara Greco", ["whatsapp", "telegram", "gravatar"]),
+    photoCard("sg", "Sara Greco", ["telegram", "gravatar"]),
     lowCard("dg", "Davide Gallo", 3),
     nothing("gc", "Giulia Colombo"),
     nothing("pm", "Paolo Moretti"),
@@ -74,9 +76,8 @@ test("one inbox, three groups and one count: Safe, To look at, No candidates (is
   await expect(page.getByRole("heading", { name: "Review what was found" })).toBeVisible();
   await expect(page.getByTestId("inbox-count")).toHaveText("7 contacts to review");
 
-  // Safe: a single candidate that matches well, or a single photo; the table says what changes.
+  // Safe: a single candidate that matches well, or a single photo; the table says what changes. The count is on the button, once.
   const safe = page.getByTestId("group-safe");
-  await expect(safe).toContainText("3 contacts");
   await expect(safe).toContainText("score 90% or more and a single candidate");
   await expect(safe.getByTestId("apply-safe")).toHaveText("Apply 3");
   const rows = safe.getByTestId("safe-rows").getByRole("row");
@@ -108,25 +109,32 @@ test("one inbox, three groups and one count: Safe, To look at, No candidates (is
   await expect(none.getByTestId("profile-card")).toHaveCount(2);
 });
 
-test("Preferred source for all: the photos of that source are picked, and a card with one among several becomes safe (issue #118)", async ({ page }) => {
+test("Preferred source for all: WhatsApp unless chosen otherwise, the photos of that source are picked, and a card with one among several becomes safe (issue #118)", async ({ page }) => {
   backend.profiles!.suggestions = [photoCard("lv", "Luca Verdi", ["gravatar"]), photoCard("sg", "Sara Greco", ["whatsapp", "telegram", "gravatar"]), photoCard("ab", "Aldo Bini", ["telegram", "gravatar"]), lowCard("dg", "Davide Gallo", 3)];
   await page.goto("/app/sync?step=review");
   const safe = page.getByTestId("group-safe");
   const look = page.getByTestId("group-look");
-  await expect(safe).toContainText("1 contact");
-  await expect(look).toContainText("3 contacts");
-  const sara = look.getByTestId("profile-card").filter({ hasText: "Sara Greco" });
-  await expect(sara.getByRole("radio", { name: /^WhatsApp/ })).toBeChecked();
+  // The first of the source order is the default, with its rule in plain sight and nothing to reset.
+  await expect(page.getByTestId("prefer-whatsapp")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("prefer-rule")).toContainText("A contact with several photos takes the one from WhatsApp when it has one.");
+  await expect(page.getByTestId("prefer-reset")).toHaveCount(0);
+  // Luca has one photo and Sara has WhatsApp's: safe. Aldo has none from WhatsApp, Davide only a weak profile.
+  await expect(safe.getByTestId("apply-safe")).toHaveText("Apply 2");
+  await expect(look).toContainText("2 contacts");
+  const aldo = look.getByTestId("profile-card").filter({ hasText: "Aldo Bini" });
+  await expect(aldo).toBeVisible();
 
   await page.getByTestId("prefer-telegram").click();
   await expect(page.getByTestId("prefer-telegram")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("prefer-rule")).toContainText("takes the one from Telegram");
   // Sara and Aldo have a Telegram photo: both are picked and safe; Luca and Davide stay as they were.
-  await expect(safe).toContainText("3 contacts");
+  await expect(safe.getByTestId("apply-safe")).toHaveText("Apply 3");
   await expect(look).toContainText("1 contact");
   const rows = safe.getByTestId("safe-rows").getByRole("row");
   await expect(rows.filter({ hasText: "Sara Greco" })).toContainText("Telegram");
   await expect(rows.filter({ hasText: "Aldo Bini" })).toContainText("Telegram");
   await expect(rows.filter({ hasText: "Luca Verdi" })).toContainText("Gravatar");
+  await expect(page.getByTestId("prefer-reset")).toHaveText("Back to WhatsApp");
   await screenshot(page, "75c-inbox-preferred");
   // Remembered, and the whole queue goes with it.
   await page.reload();
@@ -138,10 +146,14 @@ test("Preferred source for all: the photos of that source are picked, and a card
     ["people/sg", "photo:sg:telegram"],
     ["people/ab", "photo:ab:telegram"],
   ]);
-  // Choosing it again goes back to each card's own default.
   backend.finishBulk();
-  await page.getByTestId("prefer-telegram").click();
-  await expect(page.getByTestId("prefer-telegram")).toHaveAttribute("aria-pressed", "false");
+  // Reset goes back to WhatsApp; choosing the one in use again leaves each card on its own default.
+  await page.getByTestId("prefer-reset").click();
+  await expect(page.getByTestId("prefer-whatsapp")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("prefer-reset")).toHaveCount(0);
+  await page.getByTestId("prefer-whatsapp").click();
+  await expect(page.getByTestId("prefer-whatsapp")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("prefer-rule")).toContainText("waits in To look at, for you to choose");
 });
 
 test("Apply all safe: the whole queue, with progress, a summary and one Undo (issue #118)", async ({ page }) => {
@@ -149,7 +161,7 @@ test("Apply all safe: the whole queue, with progress, a summary and one Undo (is
   backend.profiles!.suggestions = [...Array.from({ length: 120 }, (_, i) => safeCard(`s${i}`, `Contact ${i}`, i)), lowCard("dg", "Davide Gallo", 3)];
   await page.goto("/app/sync?step=review");
   const safe = page.getByTestId("group-safe");
-  await expect(safe).toContainText("120 contacts");
+  await expect(safe.getByTestId("apply-safe")).toHaveText("Apply 120");
   // Closed, three rows and how many more; open, a page of rows at a time.
   await expect(safe.getByTestId("safe-rows").getByRole("row")).toHaveCount(4);
   await expect(safe).toContainText("… 117 more");
@@ -175,6 +187,13 @@ test("Apply all safe: the whole queue, with progress, a summary and one Undo (is
   await expect(page.getByTestId("inbox-count")).toHaveText("1 contact to review");
   await expect(page.getByTestId("group-safe")).toHaveCount(0);
   await expect(page.getByTestId("undo-last")).toBeFocused();
+  // The bar is in the page, not over it: the footer's buttons and the cards stay clear, and the toast does not say it twice.
+  const bar = (await page.getByTestId("undo-bar").boundingBox())!;
+  const footer = (await page.getByTestId("wizard-footer").boundingBox())!;
+  const card = (await page.getByTestId("profile-card").first().boundingBox())!;
+  expect(bar.y + bar.height).toBeLessThanOrEqual(card.y);
+  expect(bar.y + bar.height).toBeLessThanOrEqual(footer.y);
+  await expect(page.getByRole("status").filter({ hasText: "Confirmed" })).toHaveCount(0);
   await screenshot(page, "75d-inbox-applied", { fullPage: false });
   await page.emulateMedia({ colorScheme: "dark" });
   await screenshot(page, "75d-inbox-applied-dark", { fullPage: false });
@@ -222,7 +241,31 @@ test("on a phone the undo bar sits above the steps and the tab bar (issue #118)"
   await screenshot(page, "75f-inbox-undo-phone-dark", { fullPage: false });
 });
 
+test("on a phone the Safe rows are cards that show the photo's source, and the buttons are 44 px (issue #118)", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  backend.profiles!.suggestions = [safeCard("ar", "Anna Rossi", 1), photoCard("mb", "Marco Bianchi", ["whatsapp"], { hasPhoto: true, placeholder: true, photoUrl: "/api/e2e-photos/7" }), photoCard("lv", "Luca Verdi", ["gravatar"]), lowCard("dg", "Davide Gallo", 3)];
+  await page.goto("/app/sync?step=review");
+  const safe = page.getByTestId("group-safe");
+  const row = safe.getByTestId("safe-rows").getByRole("row").first();
+  // Every column of the row is on screen, with its name: nothing cut off on the right.
+  await expect(row).toContainText("Instagram");
+  await expect(row).toContainText("instagram.com/ar.ig");
+  const labels = await row.locator("td[data-label]").evaluateAll((cells) => cells.map((c) => getComputedStyle(c, "::before").content));
+  expect(labels).toEqual(['"Current photo"', '"New photo"', '"Profile"']);
+  const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  expect(fits).toBe(true);
+  const tall = async (...ids: string[]) => {
+    for (const id of ids) expect((await page.getByTestId(id).first().boundingBox())!.height, id).toBeGreaterThanOrEqual(44);
+  };
+  await tall("apply-safe", "safe-list", "prefer-whatsapp", "prefer-telegram", "prefer-gravatar", "skip-all", "wizard-next");
+  await safe.evaluate((e) => e.scrollIntoView({ block: "start" }));
+  await screenshot(page, "75i-inbox-safe-phone", { fullPage: false });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "75i-inbox-safe-phone-dark", { fullPage: false });
+});
+
 test("To look at, with the keyboard: 1–9 pick a photo, Enter confirms, S skips, ↓ goes on (issue #118)", async ({ page }) => {
+  await withoutPreferredSource(page);
   backend.profiles!.suggestions = [
     photoCard("mr", "Marco Rossi", ["whatsapp", "gravatar"]),
     photoCard("sf", "Sofia Ferrari", ["whatsapp", "gravatar"]),
@@ -285,6 +328,7 @@ test("To look at: Enter keeps a photo changed outside the app (issue #82)", asyn
 });
 
 test("a typed shortcut in a field is not a shortcut, and keys outside the list leave the page alone (issue #118)", async ({ page }) => {
+  await withoutPreferredSource(page);
   backend.profiles!.suggestions = [photoCard("mr", "Marco Rossi", ["whatsapp", "gravatar"]), photoCard("sf", "Sofia Ferrari", ["whatsapp", "gravatar"])];
   await page.goto("/app/sync?step=review");
   await page.getByRole("searchbox", { name: "Search by name" }).pressSequentially("s2n");
@@ -344,6 +388,8 @@ test("Start waits while Review applies contacts, and a sync the server holds bac
 });
 
 test("Skip all says why it failed, and takes a huge group in several requests (issue #118)", async ({ page }) => {
+  // Ten thousand cards to build: slow when the other tests run beside it.
+  test.setTimeout(90_000);
   backend.profiles!.suggestions = Array.from({ length: bulkLinkMax + 1 }, (_, i) => lowCard(`l${i}`, `Look ${i}`, i));
   await page.goto("/app/sync?step=review");
   await page.route("**/api/profiles/skip_many", (route) => route.fulfill({ status: 409, json: { error: "busy" } }));
@@ -439,7 +485,7 @@ test("No candidates: search the names with the login, 25 at a time; what is foun
   await expect(giulia.getByRole("button", { name: /^Confirm/ })).toHaveCount(0);
   await giulia.getByTestId("login-search").getByRole("button", { name: "Search Instagram" }).click();
   await expect.poll(() => backend.profileRequests.filter((r) => r.route === "/login-search").at(-1)?.body).toEqual({ contactId: "people/gc", network: "instagram" });
-  await expect(page.getByTestId("group-safe")).toContainText("2 contacts");
+  await expect(page.getByTestId("group-safe").getByTestId("apply-safe")).toHaveText("Apply 2");
   await expect(page.getByTestId("safe-rows").getByRole("row").filter({ hasText: "Giulia Colombo" })).toContainText("instagram.com/giulia.colombo");
   await expect(none).toContainText("1 contact");
   // Leaving a contact without a photo: out of the inbox.
@@ -817,7 +863,7 @@ test("search by name, and where the current photo comes from (issues #104, #118)
   // Davide and Elena (low scores) and Francesca (her photo already comes from a source) wait for a look; Paolo's only photo is safe; Giulia has nothing.
   await expect(page.getByTestId("inbox-count")).toHaveText("5 contacts to review");
   const safe = page.getByTestId("group-safe");
-  await expect(safe).toContainText("1 contact");
+  await expect(safe.getByTestId("apply-safe")).toHaveText("Apply 1");
   // A small photo is better than none, and the table says what it is.
   await expect(safe.getByTestId("safe-rows").getByRole("row")).toContainText("Paolo Moretti");
   await expect(page.getByTestId("group-look")).toContainText("3 contacts");

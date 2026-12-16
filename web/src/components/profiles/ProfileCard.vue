@@ -126,12 +126,12 @@ defineExpose({ act, pickAt: (i: number) => photos.value[i] && choose(photos.valu
 </script>
 
 <template>
-  <section class="rounded-box border bg-base-100" :class="[selected || focused ? 'border-primary/60' : 'border-base-300', focused ? 'ring-2 ring-primary/30' : '', large ? 'p-6' : 'p-4']" data-testid="profile-card" :data-focused="focused || undefined">
+  <section class="rounded-box border bg-base-100" :class="[selected || focused ? 'border-base-content/60' : 'border-base-300', focused ? 'ring-2 ring-base-content/20' : '', large ? 'p-6' : 'p-4']" data-testid="profile-card" :data-focused="focused || undefined">
     <div class="flex flex-wrap items-center gap-3">
       <input
         v-if="selectable"
         type="checkbox"
-        class="checkbox checkbox-primary checkbox-sm"
+        class="checkbox checkbox-sm"
         :checked="selected"
         :disabled="disabled"
         :aria-label="$t('profiles.list.select', { name: card.name })"
@@ -142,28 +142,28 @@ defineExpose({ act, pickAt: (i: number) => photos.value[i] && choose(photos.valu
         <component :is="large ? 'h2' : 'h3'" class="flex flex-wrap items-center gap-2 font-semibold" :class="large ? 'text-xl font-bold' : ''"
           >{{ card.name || $t("cleanup.noName") }}<span v-if="card.photoKept" class="badge badge-info badge-soft badge-xs gap-1 font-normal"><Lock class="size-3" />{{ $t("contacts.kept") }}</span
           ><span v-else-if="changed" class="badge badge-warning badge-soft badge-xs font-normal">{{ $t("sync.card.changed") }}</span
-          ><span v-else-if="different" class="badge badge-primary badge-soft badge-xs font-normal">{{ $t("sync.card.different") }}</span></component
+          ><span v-else-if="different" class="badge badge-neutral badge-soft badge-xs font-normal">{{ $t("sync.card.different") }}</span></component
         >
-        <p class="text-xs text-base-content/60">
+        <p class="text-xs text-base-content/70">
           {{ [card.detail, card.placeholder ? $t("contacts.placeholder") : card.hasPhoto ? $t("profiles.hasPhoto") : $t("contacts.noPhoto")].filter(Boolean).join(" · ") }}
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-1">
-        <button type="button" class="btn btn-ghost btn-xs" :disabled="busy || disabled" @click="act('skip')">{{ $t("profiles.skip") }}<kbd v-if="hints" class="kbd kbd-xs">S</kbd></button>
-        <button v-if="card.candidates.length" type="button" class="btn btn-ghost btn-xs" :disabled="busy || disabled" @click="act('none')">{{ $t("profiles.none") }}<kbd v-if="hints" class="kbd kbd-xs">N</kbd></button>
-        <button v-if="noPhoto" type="button" class="btn btn-ghost btn-xs" :title="$t('sync.card.noPhotoHint')" :disabled="busy || disabled" @click="act('noPhoto')">
+        <button type="button" class="btn btn-ghost btn-xs max-sm:h-11" :disabled="busy || disabled" @click="act('skip')">{{ $t("profiles.skip") }}<kbd v-if="hints" class="kbd kbd-xs">S</kbd></button>
+        <button v-if="card.candidates.length" type="button" class="btn btn-ghost btn-xs max-sm:h-11" :disabled="busy || disabled" @click="act('none')">{{ $t("profiles.none") }}<kbd v-if="hints" class="kbd kbd-xs">N</kbd></button>
+        <button v-if="noPhoto" type="button" class="btn btn-ghost btn-xs max-sm:h-11" :title="$t('sync.card.noPhotoHint')" :disabled="busy || disabled" @click="act('noPhoto')">
           {{ $t("sync.card.noPhoto") }}<kbd v-if="hints && !card.candidates.length" class="kbd kbd-xs">N</kbd>
         </button>
-        <button v-else-if="queued && !changed && !card.candidates.length" type="button" class="btn btn-ghost btn-xs" :disabled="busy || disabled" @click="act('keep')">
+        <button v-else-if="queued && !changed && !card.candidates.length" type="button" class="btn btn-ghost btn-xs max-sm:h-11" :disabled="busy || disabled" @click="act('keep')">
           {{ $t("sync.card.keepCurrent") }}<kbd v-if="hints" class="kbd kbd-xs">N</kbd>
         </button>
         <template v-if="changed">
-          <button v-if="queued!.photos.length" type="button" class="btn btn-xs" :disabled="busy || disabled" @click="act('back')">{{ $t("sync.card.backTo", { source: pinnedName }) }}</button>
-          <button v-if="!shownPick.ticked.length" type="button" class="btn btn-primary btn-xs" :disabled="busy || disabled" @click="act('keep')">
+          <button v-if="queued!.photos.length" type="button" class="btn btn-xs max-sm:h-11" :disabled="busy || disabled" @click="act('back')">{{ $t("sync.card.backTo", { source: pinnedName }) }}</button>
+          <button v-if="!shownPick.ticked.length" type="button" class="btn btn-xs max-sm:h-11" :disabled="busy || disabled" @click="act('keep')">
             <span v-if="busy" class="loading loading-spinner loading-xs"></span><Check v-else class="size-3.5" />{{ $t("sync.card.keepThis") }}<kbd v-if="hints" class="kbd kbd-xs">Enter</kbd>
           </button>
         </template>
-        <button v-if="(!changed || shownPick.ticked.length) && (!nothingFound || hasChoice(shownPick))" type="button" class="btn btn-primary btn-xs" :disabled="busy || disabled || !hasChoice(shownPick)" @click="act('link')">
+        <button v-if="(!changed || shownPick.ticked.length) && (!nothingFound || hasChoice(shownPick))" type="button" class="btn btn-xs max-sm:h-11" :disabled="busy || disabled || !hasChoice(shownPick)" @click="act('link')">
           <span v-if="busy" class="loading loading-spinner loading-xs"></span><Check v-else class="size-3.5" />{{ confirmLabel }}<kbd v-if="hints" class="kbd kbd-xs">Enter</kbd>
         </button>
       </div>
@@ -172,14 +172,14 @@ defineExpose({ act, pickAt: (i: number) => photos.value[i] && choose(photos.valu
     <div v-if="changed" class="mt-4 flex flex-wrap items-center gap-4 rounded-xl bg-warning/10 p-4" :class="{ 'sm:ml-8': selectable }" data-testid="changed-photo">
       <figure class="flex flex-col items-center gap-1.5 text-center">
         <ContactAvatar :name="card.name" :photo-url="card.photoUrl" size="size-14" />
-        <figcaption class="text-[11px] text-base-content/60">{{ $t("sync.card.inGoogle") }}</figcaption>
+        <figcaption class="text-[11px] text-base-content/70">{{ $t("sync.card.inGoogle") }}</figcaption>
       </figure>
       <ArrowLeftRight class="size-4 text-base-content/40" aria-hidden="true" />
       <figure class="flex flex-col items-center gap-1.5 text-center">
         <PhotoZoom v-if="queued!.photos.length" :src="api.queuePhotoUrl(queued!.photos[0].id)" :name="pinnedName">
           <img :src="api.queuePhotoUrl(queued!.photos[0].id)" :alt="$t('sync.card.fromSource', { source: pinnedName })" class="size-14 rounded-full object-cover" />
         </PhotoZoom>
-        <span v-else class="grid size-14 place-items-center rounded-full border-2 border-dashed border-base-300 text-[11px] text-base-content/50">?</span>
+        <span v-else class="grid size-14 place-items-center rounded-full border-2 border-dashed border-base-300 text-[11px] text-base-content/70">?</span>
         <figcaption><SourceBadge :source="queued!.pinned?.source ?? 'links'" :network="queued!.pinned?.network" /></figcaption>
       </figure>
       <p class="min-w-[12rem] flex-1 text-sm text-base-content/70">{{ $t("sync.card.changedText", { source: pinnedName }) }}</p>
@@ -191,12 +191,12 @@ defineExpose({ act, pickAt: (i: number) => photos.value[i] && choose(photos.valu
         <div role="radiogroup" :aria-label="$t('sync.card.photoFor', { name: card.name })" class="mt-3 flex flex-wrap items-start gap-x-4 gap-y-3">
           <label class="flex min-w-20 cursor-pointer flex-col items-center gap-1.5 rounded-xl p-1 text-center has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-primary">
             <input type="radio" class="sr-only" :name="`photo-${card.contactId}`" :checked="!shownPick.photoFrom" :disabled="disabled" @change="choose(undefined)" />
-            <span class="inline-flex rounded-full p-0.5 ring-2" :class="shownPick.photoFrom ? 'ring-transparent' : 'ring-primary'">
+            <span class="inline-flex rounded-full p-0.5 ring-2" :class="shownPick.photoFrom ? 'ring-transparent' : 'ring-base-content'">
               <ContactAvatar v-if="card.hasPhoto" :name="card.name" :photo-url="card.photoUrl" size="size-14" />
-              <span v-else class="grid size-14 place-items-center rounded-full border-2 border-dashed border-base-300 text-[11px] text-base-content/50">{{ $t("sync.card.none") }}</span>
+              <span v-else class="grid size-14 place-items-center rounded-full border-2 border-dashed border-base-300 text-[11px] text-base-content/70">{{ $t("sync.card.none") }}</span>
             </span>
             <SourceBadge v-if="card.currentFrom" :source="card.currentFrom.source" :network="card.currentFrom.network" :label="$t('sync.card.currentFrom', { source: currentName })" />
-            <span v-else class="text-[11px] text-base-content/60">{{ card.hasPhoto ? $t("sync.card.current") : $t("sync.card.keepNone") }}</span>
+            <span v-else class="text-[11px] text-base-content/70">{{ card.hasPhoto ? $t("sync.card.current") : $t("sync.card.keepNone") }}</span>
           </label>
           <ArrowRight class="mt-6 size-4 shrink-0 text-base-content/30" aria-hidden="true" />
           <label
@@ -205,10 +205,10 @@ defineExpose({ act, pickAt: (i: number) => photos.value[i] && choose(photos.valu
             class="flex w-24 cursor-pointer flex-col items-center gap-1.5 rounded-xl p-1 text-center has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-primary"
           >
             <input type="radio" class="sr-only" :name="`photo-${card.contactId}`" :checked="shownPick.photoFrom === c.id" :disabled="disabled" :aria-label="`${optionName(c)} · ${c.person ? handle(c.person) : caption(c)}`" @change="choose(c.id)" />
-            <span class="relative inline-flex rounded-full p-0.5 ring-2" :class="shownPick.photoFrom === c.id ? 'ring-primary' : 'ring-transparent'">
+            <span class="relative inline-flex rounded-full p-0.5 ring-2" :class="shownPick.photoFrom === c.id ? 'ring-base-content' : 'ring-transparent'">
               <ProfilePhoto v-if="c.person" :person="c.person" size="size-14" />
               <PhotoZoom v-else :src="optionSrc(c)" :name="optionName(c)"><img :src="optionSrc(c)" alt="" class="size-14 rounded-full object-cover" /></PhotoZoom>
-              <Check v-if="shownPick.photoFrom === c.id" class="absolute -right-1 -top-1 size-5 rounded-full bg-primary p-0.5 text-primary-content" aria-hidden="true" />
+              <Check v-if="shownPick.photoFrom === c.id" class="absolute -right-1 -top-1 size-5 rounded-full bg-base-content p-0.5 text-base-100" aria-hidden="true" />
             </span>
             <span class="flex items-center gap-1"
               ><kbd v-if="hints && i < 9" class="kbd kbd-xs">{{ i + 1 }}</kbd><NetworkMark v-if="c.person" :network="c.person.network" badge /><SourceBadge
@@ -216,37 +216,37 @@ defineExpose({ act, pickAt: (i: number) => photos.value[i] && choose(photos.valu
                 :source="c.queued?.source ?? 'links'"
                 :network="c.queued ? c.queued.network : c.lookup!.network"
             /></span>
-            <span class="w-full truncate text-[11px] text-base-content/60">{{ caption(c) }}</span>
+            <span class="w-full truncate text-[11px] text-base-content/70">{{ caption(c) }}</span>
             <span v-if="c.queued?.small" class="badge badge-ghost badge-xs" :title="$t('sync.card.smallHint')">{{ $t("sync.card.small") }}</span>
-            <span v-if="linkedNow(c)" class="badge badge-primary badge-soft badge-xs" :title="$t('sync.card.linkedNowHint')">{{ $t("sync.card.linkedNow") }}</span>
+            <span v-if="linkedNow(c)" class="badge badge-neutral badge-soft badge-xs" :title="$t('sync.card.linkedNowHint')">{{ $t("sync.card.linkedNow") }}</span>
           </label>
         </div>
-        <p v-if="chosen" class="mt-3 flex items-center gap-1.5 text-xs text-primary"><Pin class="size-3.5 shrink-0" />{{ $t("sync.card.pinNote", { network: optionName(chosen) }) }}</p>
-        <p v-else-if="card.currentFrom" class="mt-3 text-xs text-base-content/50">{{ $t("sync.card.currentKept", { source: currentName }) }}</p>
-        <p v-else-if="card.hasPhoto && !card.placeholder" class="mt-3 text-xs text-base-content/50">{{ $t("profiles.keepsPhoto") }}</p>
+        <p v-if="chosen" class="mt-3 flex items-center gap-1.5 text-xs text-base-content/80"><Pin class="size-3.5 shrink-0" />{{ $t("sync.card.pinNote", { network: optionName(chosen) }) }}</p>
+        <p v-else-if="card.currentFrom" class="mt-3 text-xs text-base-content/70">{{ $t("sync.card.currentKept", { source: currentName }) }}</p>
+        <p v-else-if="card.hasPhoto && !card.placeholder" class="mt-3 text-xs text-base-content/70">{{ $t("profiles.keepsPhoto") }}</p>
       </div>
 
       <div v-if="card.candidates.length" class="min-w-0">
         <h4 class="text-sm font-semibold">{{ $t("sync.card.profiles") }}</h4>
         <ul v-if="searched.length" class="mt-2 space-y-1 text-xs" data-testid="search-results">
-          <li v-for="s in searched" :key="s.network" class="flex items-center gap-2" :class="{ 'text-base-content/60': !s.toLink }"><NetworkMark :network="s.network" size="size-4 rounded-full" />{{ s.text }}</li>
+          <li v-for="s in searched" :key="s.network" class="flex items-center gap-2" :class="{ 'text-base-content/70': !s.toLink }"><NetworkMark :network="s.network" size="size-4 rounded-full" />{{ s.text }}</li>
         </ul>
         <div class="mt-3 grid gap-2" :class="{ 'sm:grid-cols-2 xl:grid-cols-3': !photos.length }">
-          <div v-for="c in card.candidates" :key="c.person.id" class="min-w-0 rounded-xl border-2 p-2.5" :class="ticked(c) ? 'border-primary bg-primary/5' : 'border-base-300'">
+          <div v-for="c in card.candidates" :key="c.person.id" class="min-w-0 rounded-xl border-2 p-2.5" :class="ticked(c) ? 'border-base-content bg-base-200' : 'border-base-300'">
             <label class="flex cursor-pointer items-center gap-3">
-              <input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="ticked(c)" :disabled="disabled" :aria-label="`${c.person.name ?? c.person.handle} · ${handle(c.person)}`" @change="tick(c)" />
+              <input type="checkbox" class="checkbox checkbox-sm" :checked="ticked(c)" :disabled="disabled" :aria-label="`${c.person.name ?? c.person.handle} · ${handle(c.person)}`" @change="tick(c)" />
               <!-- size-fit: stretched by the row, the ring would turn oval. -->
-              <span class="relative inline-flex size-fit shrink-0 self-center rounded-full p-0.5 ring-2" :class="tilePhoto(c) ? 'ring-primary' : 'ring-transparent'">
+              <span class="relative inline-flex size-fit shrink-0 self-center rounded-full p-0.5 ring-2" :class="tilePhoto(c) ? 'ring-base-content' : 'ring-transparent'">
                 <ProfilePhoto :person="c.person" size="size-16" />
-                <Check v-if="tilePhoto(c)" class="absolute -right-1 -top-1 size-5 rounded-full bg-primary p-0.5 text-primary-content" aria-hidden="true" />
+                <Check v-if="tilePhoto(c)" class="absolute -right-1 -top-1 size-5 rounded-full bg-base-content p-0.5 text-base-100" aria-hidden="true" />
               </span>
               <div class="min-w-0 flex-1">
                 <div class="flex flex-wrap items-center gap-1.5"><NetworkMark :network="c.person.network" badge /><span class="max-w-full min-w-0 truncate text-sm font-semibold">{{ handle(c.person) }}</span></div>
-                <div class="mt-0.5 text-[11px] text-base-content/60">{{ [c.person.name, why(c)].filter(Boolean).join(" · ") }}</div>
-                <p v-if="tilePhoto(c)" class="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] font-medium text-primary">
+                <div class="mt-0.5 text-[11px] text-base-content/70">{{ [c.person.name, why(c)].filter(Boolean).join(" · ") }}</div>
+                <p v-if="tilePhoto(c)" class="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] font-medium text-base-content/80">
                   <span class="whitespace-nowrap">{{ $t("sync.card.contactPhoto") }}</span><button type="button" class="btn btn-ghost btn-xs h-auto min-h-0 px-1 py-0.5" :disabled="disabled" @click.prevent="choose(undefined)">{{ $t("sync.card.dropPhoto") }}</button>
                 </p>
-                <button v-else-if="mode === 'search' && ticked(c) && c.person.photoUrl && noPhoto" type="button" class="btn btn-ghost btn-xs -ml-2 mt-0.5 text-primary" :disabled="disabled" @click.prevent="choose(c.person.id)">
+                <button v-else-if="mode === 'search' && ticked(c) && c.person.photoUrl && noPhoto" type="button" class="btn btn-ghost btn-xs -ml-2 mt-0.5" :disabled="disabled" @click.prevent="choose(c.person.id)">
                   {{ $t("sync.card.usePhoto") }}
                 </button>
               </div>
@@ -258,11 +258,11 @@ defineExpose({ act, pickAt: (i: number) => photos.value[i] && choose(photos.valu
     </div>
     <!-- Once a search found profiles, the other ways to find one fold away under them. -->
     <component :is="card.candidates.length ? 'details' : 'div'" v-if="nothingFound" class="mt-4" :class="{ 'sm:pl-8': selectable }" data-testid="find-profile">
-      <component :is="card.candidates.length ? 'summary' : 'h4'" :class="card.candidates.length ? 'cursor-pointer text-xs text-base-content/60' : 'text-sm font-semibold'">
+      <component :is="card.candidates.length ? 'summary' : 'h4'" :class="card.candidates.length ? 'cursor-pointer text-xs text-base-content/70 max-sm:py-3' : 'text-sm font-semibold'">
         {{ card.candidates.length ? $t("sync.card.notThese") : $t("sync.card.findProfile") }}
       </component>
       <LoginSearchButtons class="mt-2" :suggestion="card" :disabled="disabled" @changed="emit('done')" />
-      <ul v-if="searched.length && !card.candidates.length" class="mt-2 space-y-1 text-xs text-base-content/60" data-testid="search-results">
+      <ul v-if="searched.length && !card.candidates.length" class="mt-2 space-y-1 text-xs text-base-content/70" data-testid="search-results">
         <li v-for="s in searched" :key="s.network" class="flex items-center gap-2"><NetworkMark :network="s.network" size="size-4 rounded-full" />{{ s.text }}</li>
       </ul>
       <ProfileLinkLookup class="mt-3 max-w-md" :label="$t('sync.card.linkFor', { name: card.name })" @found="emit('update:pick', addLink(props.pick, $event))" />
@@ -270,9 +270,9 @@ defineExpose({ act, pickAt: (i: number) => photos.value[i] && choose(photos.valu
         <Upload class="size-4" />{{ $t("sync.card.upload") }}<input type="file" accept="image/*" class="sr-only" :disabled="busy || disabled" @change="upload" />
       </label>
     </component>
-    <p v-if="card.photoKept" class="mt-3 flex items-center gap-1.5 text-xs text-base-content/60" :class="{ 'sm:pl-8': selectable }"><Lock class="size-3.5" />{{ $t("profiles.photoKept") }}</p>
+    <p v-if="card.photoKept" class="mt-3 flex items-center gap-1.5 text-xs text-base-content/70" :class="{ 'sm:pl-8': selectable }"><Lock class="size-3.5" />{{ $t("profiles.photoKept") }}</p>
     <details v-else-if="!changed && !nothingFound" class="mt-3 text-xs" :class="{ 'sm:pl-8': selectable }" data-testid="card-link">
-      <summary class="flex cursor-pointer items-center gap-1.5 text-base-content/60"><Link class="size-3.5" />{{ $t("links.reviewPrompt") }}</summary>
+      <summary class="flex cursor-pointer items-center gap-1.5 text-base-content/70 max-sm:py-3"><Link class="size-3.5" />{{ $t("links.reviewPrompt") }}</summary>
       <LoginSearchButtons class="mt-2" :suggestion="card" :disabled="disabled" @changed="emit('done')" />
       <ProfileLinkLookup class="mt-3 max-w-md" :label="$t('sync.card.linkFor', { name: card.name })" @found="emit('update:pick', addLink(props.pick, $event))" />
     </details>

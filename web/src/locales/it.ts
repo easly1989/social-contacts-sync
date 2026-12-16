@@ -787,6 +787,9 @@ const it: typeof en = {
   },
   inbox: {
     preferred: "Fonte preferita per tutti",
+    rule: "Un contatto con più foto prende quella di {source} se ce l'ha. Altrimenti resta in Da guardare.",
+    ruleNone: "Un contatto con più foto resta in Da guardare, per scegliere tu.",
+    resetPreferred: "Torna a {source}",
     groups: { safe: "Sicuri", look: "Da guardare", none: "Senza candidati" },
     hints: { safe: "punteggio almeno {score}% e un solo candidato", look: "più candidati o punteggio basso", none: "nessuna foto o profilo trovato" },
     showList: "Vedi l'elenco",
@@ -817,7 +820,6 @@ const it: typeof en = {
     findNew: "Trova nuovi profili",
     findNewLead: "Da dove arrivano i suggerimenti. Tutto ciò che viene trovato aspetta in Da rivedere: niente viene collegato senza di te.",
     confirmSelected: "Conferma selezionati | Conferma 1 contatto | Conferma {count} contatti",
-    bulkDone: "Nessun contatto confermato. | Confermato 1 contatto. | Confermati {count} contatti.",
     card: {
       photo: "Foto",
       photoFor: "Foto per {name}",

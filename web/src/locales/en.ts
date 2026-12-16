@@ -785,6 +785,9 @@ export default {
   },
   inbox: {
     preferred: "Preferred source for all",
+    rule: "A contact with several photos takes the one from {source} when it has one. Otherwise it waits in To look at.",
+    ruleNone: "A contact with several photos waits in To look at, for you to choose.",
+    resetPreferred: "Back to {source}",
     groups: { safe: "Safe", look: "To look at", none: "No candidates" },
     hints: { safe: "score {score}% or more and a single candidate", look: "several candidates or a low score", none: "no photo or profile found" },
     showList: "Show list",
@@ -815,7 +818,6 @@ export default {
     findNew: "Find new profiles",
     findNewLead: "Where suggestions come from. Everything found waits in To review: nothing is linked without you.",
     confirmSelected: "Confirm selected | Confirm 1 contact | Confirm {count} contacts",
-    bulkDone: "No contacts confirmed. | Confirmed 1 contact. | Confirmed {count} contacts.",
     card: {
       photo: "Photo",
       photoFor: "Photo for {name}",

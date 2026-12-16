@@ -15,6 +15,7 @@ import { networkInfo } from "../../profileNetworks";
 import { groupOf, ReviewGroup, safeScore } from "../../reviewGroups";
 import { running as syncRunning } from "../../runState";
 import { sourceInfo } from "../../sources";
+import { syncPrefs } from "../../syncPrefs";
 import { notify, notifyError } from "../../toasts";
 import { bulkLinkMax, ProfileBulkState, ProfilesOverview, ProfileSuggestion, SourceId } from "../../../../interfaces/api";
 
@@ -27,16 +28,19 @@ const { t, locale } = useI18n();
 const suggestions = computed(() => props.overview.suggestions);
 
 // The source whose photo wins wherever a contact has one (WhatsApp, Telegram, Gravatar), kept between visits.
+// Until chosen otherwise, the first of these in the user's source order (WhatsApp unless they moved it): the stored value is a source, or "none" for each card on its own.
 const preferSources: SourceId[] = ["whatsapp", "telegram", "gravatar"];
 const preferKey = "scs-preferred-source";
-const readPreferred = (): SourceId | undefined => {
-  try {
-    return preferSources.find((s) => s === localStorage.getItem(preferKey));
-  } catch {
-    return undefined;
-  }
-};
-const preferred = ref<SourceId | undefined>(readPreferred());
+const defaultSource = computed(() => preferSources.find((s) => s === syncPrefs.value.order.find((k) => preferSources.includes(k as SourceId))) ?? preferSources[0]);
+const stored = ref<string | null>(null);
+try {
+  stored.value = localStorage.getItem(preferKey);
+} catch {
+  // Remembering the choice is a convenience.
+}
+const preferred = ref<SourceId | undefined>(stored.value === "none" ? undefined : (preferSources.find((s) => s === stored.value) ?? defaultSource.value));
+// Something else than the default was chosen: it can be reset.
+const customized = computed(() => stored.value !== null && stored.value !== defaultSource.value);
 
 // What each card has ticked, kept while the list is read again.
 const picks = reactive<Record<string, ProfilePick>>({});
@@ -61,16 +65,19 @@ watch(
 const setPick = (contactId: string, pick: ProfilePick) => (picks[contactId] = pick);
 
 /** "Preferred source for all": every card that has a photo from it takes that one; choosing it again goes back to each card's own default. */
-function prefer(source: SourceId): void {
-  preferred.value = preferred.value === source ? undefined : source;
+function prefer(source: SourceId | undefined, reset = false): void {
+  preferred.value = source;
+  stored.value = reset ? null : (source ?? "none");
   try {
-    if (preferred.value) localStorage.setItem(preferKey, preferred.value);
+    if (stored.value) localStorage.setItem(preferKey, stored.value);
     else localStorage.removeItem(preferKey);
   } catch {
     // Remembering the choice is a convenience.
   }
   for (const s of suggestions.value) picks[s.contactId] = preferred.value ? preferSource(s, picks[s.contactId] ?? initialPick(s), preferred.value) : initialPick(s);
 }
+const togglePrefer = (source: SourceId) => prefer(preferred.value === source ? undefined : source);
+const resetPrefer = () => prefer(defaultSource.value, true);
 
 const search = ref("");
 const fold = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
@@ -96,6 +103,8 @@ const safeShown = ref(safePage);
 const safeRows = computed(() => named(groups.value.safe).slice(0, safeOpen.value ? safeShown.value : 3));
 const safeLeft = computed(() => named(groups.value.safe).length - safeRows.value.length);
 const noneOpen = ref(false);
+// On a phone each row of the Safe table is a small card: the cells stack, each with its column's name.
+const cell = "max-sm:flex max-sm:gap-2 max-sm:border-0 max-sm:p-0 max-sm:before:w-24 max-sm:before:shrink-0 max-sm:before:text-base-content/70 max-sm:before:content-[attr(data-label)]";
 
 const handleOf = (s: ProfileSuggestion) =>
   s.candidates
@@ -265,61 +274,78 @@ async function stop(): Promise<void> {
 <template>
   <div class="space-y-4" data-testid="review-inbox">
     <details class="rounded-box border border-base-300 bg-base-100 px-4 py-3" data-testid="find-more">
-      <summary class="cursor-pointer text-sm font-semibold">{{ $t("sync.findNew") }}</summary>
-      <p class="mt-1 text-sm text-base-content/60">{{ $t("sync.findNewLead") }}</p>
+      <summary class="cursor-pointer text-sm font-semibold max-sm:py-3">{{ $t("sync.findNew") }}</summary>
+      <p class="mt-1 text-sm text-base-content/70">{{ $t("sync.findNewLead") }}</p>
       <ProfileSources class="mt-3" :overview="overview" @changed="emit('changed')" />
     </details>
 
+    <!-- Everything done in bulk can be undone. It sits in the page, above the groups: it never covers the buttons below. -->
+    <div v-if="last || undoing" class="flex flex-wrap items-center gap-3 rounded-box border border-base-content/30 bg-base-100 px-4 py-2.5" data-testid="undo-bar">
+      <template v-if="undoing">
+        <span class="loading loading-spinner loading-sm"></span>
+        <span class="text-sm" role="status">{{ $t("inbox.undoing", { done: number(undoing.done, locale), total: number(undoing.total, locale) }) }}</span>
+      </template>
+      <template v-else-if="last">
+        <b class="text-sm" role="status" data-testid="undo-text">{{ last.text }}</b>
+        <span class="text-sm text-base-content/70">{{ $t("inbox.undoLead") }}</span>
+      </template>
+      <span class="flex-1"></span>
+      <button ref="undoButton" type="button" class="btn btn-sm max-sm:h-11" :disabled="Boolean(undoing)" data-testid="undo-last" @click="undoLast"><RotateCcw class="size-4" />{{ $t("inbox.undoLast") }}</button>
+    </div>
+
     <section v-if="suggestions.length" class="rounded-box border border-base-300 bg-base-100 p-4 sm:p-5">
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h3 class="text-lg font-bold" data-testid="inbox-count">{{ $t("profiles.toReview", { count: number(suggestions.length, locale) }, suggestions.length) }}</h3>
+        <h3 class="sr-only" data-testid="inbox-count">{{ $t("profiles.toReview", { count: number(suggestions.length, locale) }, suggestions.length) }}</h3>
         <label class="input input-sm w-full sm:w-52">
           <Search class="size-4 opacity-50" aria-hidden="true" /><input v-model="search" type="search" :placeholder="$t('sync.filters.search')" :aria-label="$t('sync.filters.search')" />
         </label>
         <span class="flex-1"></span>
         <div class="flex flex-wrap items-center gap-2" role="group" :aria-label="$t('inbox.preferred')" data-testid="preferred-source">
-          <span class="text-sm text-base-content/60">{{ $t("inbox.preferred") }}</span>
+          <span class="text-sm text-base-content/70">{{ $t("inbox.preferred") }}</span>
           <button
             v-for="source in preferSources"
             :key="source"
             type="button"
-            class="btn btn-sm rounded-full"
-            :class="source === preferred ? 'btn-primary' : 'btn-ghost border-base-300'"
+            class="btn btn-sm rounded-full max-sm:h-11 max-sm:min-w-11"
+            :class="source === preferred ? 'border-base-content bg-base-content text-base-100 hover:bg-base-content/90' : 'btn-ghost border-base-300'"
             :aria-pressed="source === preferred"
             :data-testid="`prefer-${source}`"
-            @click="prefer(source)"
+            @click="togglePrefer(source)"
           >
             {{ sourceInfo[source].name }}
           </button>
         </div>
+        <p class="flex w-full flex-wrap items-center gap-x-3 text-sm text-base-content/70" data-testid="prefer-rule">
+          <span>{{ preferred ? $t("inbox.rule", { source: sourceInfo[preferred].name }) : $t("inbox.ruleNone") }}</span>
+          <button v-if="customized" type="button" class="btn btn-ghost btn-xs max-sm:h-11" data-testid="prefer-reset" @click="resetPrefer">{{ $t("inbox.resetPreferred", { source: sourceInfo[defaultSource].name }) }}</button>
+        </p>
       </div>
 
       <!-- Safe -->
       <div v-if="groups.safe.length" class="mt-4 rounded-box border border-base-300" data-testid="group-safe">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-t-box bg-base-200 px-4 py-3">
-          <span class="badge badge-success badge-soft font-semibold">{{ $t("inbox.groups.safe") }}</span>
-          <b>{{ $t("profiles.list.contactsN", groups.safe.length) }}</b>
-          <span class="text-sm text-base-content/60">{{ $t("inbox.hints.safe", { score: Math.round(safeScore * 100) }) }}</span>
+          <span class="font-semibold">{{ $t("inbox.groups.safe") }}</span>
+          <span class="text-sm text-base-content/70">{{ $t("inbox.hints.safe", { score: Math.round(safeScore * 100) }) }}</span>
           <span class="flex-1"></span>
           <template v-if="bulk?.running">
             <div ref="progress" class="w-60 max-w-full outline-none" tabindex="-1" role="status" data-testid="apply-progress">
-              <div class="text-xs text-base-content/60">{{ $t("profiles.list.linking", { done: bulk.done, total: bulk.total }) }}</div>
+              <div class="text-xs text-base-content/70">{{ $t("profiles.list.linking", { done: bulk.done, total: bulk.total }) }}</div>
               <progress class="progress progress-primary h-1.5 w-full" :value="bulk.done" :max="bulk.total || 1"></progress>
             </div>
-            <button type="button" class="btn btn-sm" @click="stop"><Square class="size-4" />{{ $t("profiles.sources.stop") }}</button>
+            <button type="button" class="btn btn-sm max-sm:h-11" @click="stop"><Square class="size-4" />{{ $t("profiles.sources.stop") }}</button>
           </template>
           <template v-else>
-            <button type="button" class="btn btn-sm" :aria-expanded="safeOpen" data-testid="safe-list" @click="safeOpen = !safeOpen">
+            <button type="button" class="btn btn-ghost btn-sm max-sm:h-11" :aria-expanded="safeOpen" data-testid="safe-list" @click="safeOpen = !safeOpen">
               <component :is="safeOpen ? ChevronUp : ChevronDown" class="size-4" />{{ $t(safeOpen ? "inbox.hideList" : "inbox.showList") }}
             </button>
-            <button type="button" class="btn btn-primary btn-sm" :disabled="working" data-testid="apply-safe" @click="applySafe">
-              <Check class="size-4" />{{ $t("inbox.applyAll", { count: number(groups.safe.length, locale) }) }}
+            <button type="button" class="btn btn-primary px-6 text-base max-sm:h-11" :disabled="working" data-testid="apply-safe" @click="applySafe">
+              <Check class="size-5" />{{ $t("inbox.applyAll", { count: number(groups.safe.length, locale) }) }}
             </button>
           </template>
         </div>
         <div class="overflow-x-auto">
-          <table class="table table-sm">
-            <thead>
+          <table class="table table-sm max-sm:block">
+            <thead class="max-sm:hidden">
               <tr>
                 <th class="w-12"></th>
                 <th>{{ $t("inbox.columns.contact") }}</th>
@@ -328,18 +354,20 @@ async function stop(): Promise<void> {
                 <th>{{ $t("inbox.columns.profile") }}</th>
               </tr>
             </thead>
-            <tbody data-testid="safe-rows">
-              <tr v-for="s in safeRows" :key="s.contactId">
-                <td><ContactAvatar :name="s.name" :photo-url="s.photoUrl" size="size-9" /></td>
-                <td class="font-medium">{{ s.name || $t("cleanup.noName") }}</td>
-                <td class="text-base-content/60">{{ currentOf(s) }}</td>
-                <td>{{ newPhotoOf(s) || "-" }}</td>
-                <td class="max-w-[16rem] truncate text-base-content/60">{{ handleOf(s) || "-" }}</td>
+            <tbody class="max-sm:block" data-testid="safe-rows">
+              <tr v-for="s in safeRows" :key="s.contactId" class="max-sm:grid max-sm:grid-cols-[2.25rem_minmax(0,1fr)] max-sm:gap-x-3 max-sm:gap-y-1 max-sm:border-b max-sm:border-base-300 max-sm:p-3">
+                <td class="max-sm:row-span-4 max-sm:border-0 max-sm:p-0"><ContactAvatar :name="s.name" :photo-url="s.photoUrl" size="size-9" /></td>
+                <td class="font-medium max-sm:border-0 max-sm:p-0">{{ s.name || $t("cleanup.noName") }}</td>
+                <td class="text-base-content/70" :class="cell" :data-label="$t('inbox.columns.current')">{{ currentOf(s) }}</td>
+                <td :class="cell" :data-label="$t('inbox.columns.next')">{{ newPhotoOf(s) || "-" }}</td>
+                <td class="max-w-[16rem] truncate text-base-content/70 max-sm:max-w-none" :class="cell" :data-label="$t('inbox.columns.profile')">
+                  <span class="min-w-0 truncate">{{ handleOf(s) || "-" }}</span>
+                </td>
               </tr>
-              <tr v-if="safeLeft > 0">
-                <td colspan="5" class="text-base-content/60">
+              <tr v-if="safeLeft > 0" class="max-sm:block">
+                <td colspan="5" class="text-base-content/70 max-sm:block max-sm:p-3">
                   {{ $t("inbox.more", { count: number(safeLeft, locale) }) }}
-                  <button v-if="safeOpen" type="button" class="btn btn-ghost btn-xs ml-2" @click="safeShown += safePage">{{ $t("profiles.list.more", { count: Math.min(safePage, safeLeft) }) }}</button>
+                  <button v-if="safeOpen" type="button" class="btn btn-ghost btn-xs ml-2 max-sm:h-11" @click="safeShown += safePage">{{ $t("profiles.list.more", { count: Math.min(safePage, safeLeft) }) }}</button>
                 </td>
               </tr>
             </tbody>
@@ -350,57 +378,43 @@ async function stop(): Promise<void> {
       <!-- To look at -->
       <div v-if="groups.look.length" class="mt-4 rounded-box border border-base-300" data-testid="group-look">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-t-box bg-base-200 px-4 py-3">
-          <span class="badge badge-warning badge-soft font-semibold">{{ $t("inbox.groups.look") }}</span>
+          <span class="font-semibold">{{ $t("inbox.groups.look") }}</span>
           <b>{{ $t("profiles.list.contactsN", groups.look.length) }}</b>
-          <span class="text-sm text-base-content/60">{{ $t("inbox.hints.look") }}</span>
+          <span class="text-sm text-base-content/70">{{ $t("inbox.hints.look") }}</span>
           <span class="flex-1"></span>
-          <button type="button" class="btn btn-sm" :disabled="working" data-testid="skip-all" @click="skipAll"><SkipForward class="size-4" />{{ $t("inbox.skipAll") }}</button>
+          <button type="button" class="btn btn-sm max-sm:h-11" :disabled="working" data-testid="skip-all" @click="skipAll"><SkipForward class="size-4" />{{ $t("inbox.skipAll") }}</button>
         </div>
         <div class="space-y-3 p-3">
-          <p class="text-xs text-base-content/50">{{ $t("inbox.keys") }}</p>
+          <p class="text-sm text-base-content/70 max-sm:hidden">{{ $t("inbox.keys") }}</p>
           <ProfileList v-if="looking.length" :queue="looking" :picks="picks" :bulk="overview.bulk" :login-search="overview.loginSearch" keys @update:pick="setPick" @changed="emit('changed')" />
-          <p v-else class="py-4 text-center text-sm text-base-content/60">{{ $t("sync.filters.empty", { query: search.trim() }) }}</p>
+          <p v-else class="py-4 text-center text-sm text-base-content/70">{{ $t("sync.filters.empty", { query: search.trim() }) }}</p>
         </div>
       </div>
 
       <!-- No candidates -->
       <div v-if="groups.none.length" class="mt-4 rounded-box border border-base-300" data-testid="group-none">
         <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-t-box bg-base-200 px-4 py-3">
-          <span class="badge badge-warning badge-soft font-semibold">{{ $t("inbox.groups.none") }}</span>
+          <span class="font-semibold">{{ $t("inbox.groups.none") }}</span>
           <b>{{ $t("profiles.list.contactsN", groups.none.length) }}</b>
-          <span class="text-sm text-base-content/60">{{ $t("inbox.hints.none") }}</span>
+          <span class="text-sm text-base-content/70">{{ $t("inbox.hints.none") }}</span>
           <span class="flex-1"></span>
           <template v-if="searching && overview.loginSearch">
-            <span class="text-xs text-base-content/60">{{ $t("sync.search.progress", { done: overview.loginSearch.done, total: overview.loginSearch.total }) }}</span>
-            <button type="button" class="btn btn-sm" @click="stop"><Square class="size-4" />{{ $t("profiles.sources.stop") }}</button>
+            <span class="text-xs text-base-content/70">{{ $t("sync.search.progress", { done: overview.loginSearch.done, total: overview.loginSearch.total }) }}</span>
+            <button type="button" class="btn btn-sm max-sm:h-11" @click="stop"><Square class="size-4" />{{ $t("profiles.sources.stop") }}</button>
           </template>
-          <button v-else-if="searchNetworks.length" type="button" class="btn btn-sm" :disabled="working" :title="$t('sync.search.selectedHint')" data-testid="search-all" @click="searchAll">
+          <button v-else-if="searchNetworks.length" type="button" class="btn btn-sm max-sm:h-11" :disabled="working" :title="$t('sync.search.selectedHint')" data-testid="search-all" @click="searchAll">
             <Search class="size-4" />{{ $t("inbox.searchAll", { networks: searchNetworks.map((n) => networkInfo[n].name).join(", ") }) }}
           </button>
-          <button type="button" class="btn btn-sm" :aria-expanded="noneOpen" data-testid="none-list" @click="noneOpen = !noneOpen">
+          <button type="button" class="btn btn-ghost btn-sm max-sm:h-11" :aria-expanded="noneOpen" data-testid="none-list" @click="noneOpen = !noneOpen">
             <component :is="noneOpen ? ChevronUp : ChevronDown" class="size-4" />{{ $t(noneOpen ? "inbox.hideList" : "inbox.showList") }}
           </button>
         </div>
         <div v-if="noneOpen" class="p-3">
           <ProfileList v-if="empty.length" :queue="empty" :picks="picks" :bulk="overview.bulk" :login-search="overview.loginSearch" mode="search" @update:pick="setPick" @changed="emit('changed')" />
-          <p v-else class="py-4 text-center text-sm text-base-content/60">{{ $t("sync.filters.empty", { query: search.trim() }) }}</p>
+          <p v-else class="py-4 text-center text-sm text-base-content/70">{{ $t("sync.filters.empty", { query: search.trim() }) }}</p>
         </div>
       </div>
     </section>
-    <p v-else class="rounded-box border border-base-300 bg-base-100 p-8 text-center text-sm text-base-content/60" data-testid="step-empty">{{ $t("inbox.empty") }}</p>
-
-    <!-- Everything done in bulk can be undone. -->
-    <div v-if="last || undoing" class="sticky bottom-32 z-10 flex flex-wrap items-center gap-3 rounded-box border border-primary bg-base-100 px-4 py-2.5 shadow-lg lg:bottom-16" data-testid="undo-bar">
-      <template v-if="undoing">
-        <span class="loading loading-spinner loading-sm"></span>
-        <span class="text-sm" role="status">{{ $t("inbox.undoing", { done: number(undoing.done, locale), total: number(undoing.total, locale) }) }}</span>
-      </template>
-      <template v-else-if="last">
-        <b class="text-sm" role="status" data-testid="undo-text">{{ last.text }}</b>
-        <span class="text-sm text-base-content/60">{{ $t("inbox.undoLead") }}</span>
-      </template>
-      <span class="flex-1"></span>
-      <button ref="undoButton" type="button" class="btn btn-sm" :disabled="Boolean(undoing)" data-testid="undo-last" @click="undoLast"><RotateCcw class="size-4" />{{ $t("inbox.undoLast") }}</button>
-    </div>
+    <p v-else class="rounded-box border border-base-300 bg-base-100 p-8 text-center text-sm text-base-content/70" data-testid="step-empty">{{ $t("inbox.empty") }}</p>
   </div>
 </template>

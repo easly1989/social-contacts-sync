@@ -16,7 +16,7 @@ const color = computed(() => (brand.value && brandColors[brand.value]) || source
 <template>
   <span
     class="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium"
-    :style="{ background: `${color}1f`, color: `color-mix(in oklab, ${color} 62%, var(--color-base-content))` }"
+    :style="{ background: `${color}1f`, color: `color-mix(in oklab, ${color} 45%, var(--color-base-content))` }"
   >
     <BrandIcon v-if="brand" :brand="brand" class="size-3" /><component :is="sourceInfo[source].icon" v-else class="size-3" />{{ label ?? network ?? sourceInfo[source].name }}
   </span>

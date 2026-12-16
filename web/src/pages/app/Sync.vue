@@ -81,7 +81,7 @@ watch(
   (running, was) => {
     const bulk = overview.value?.bulk;
     if (was !== true || running || !bulk) return;
-    if (bulk.contacts) notify(t("sync.bulkDone", bulk.contacts));
+    // What it did is told by Review's undo bar, with the Undo: no second message here.
     if (bulk.failed.length)
       notifyError(
         t("profiles.list.failed", { count: bulk.failed.length, names: bulk.failed.map((f) => f.name).join(", ") }, bulk.failed.length),
@@ -128,32 +128,32 @@ const menuOpen = ref(false);
               <button
                 type="button"
                 class="flex items-center gap-2 rounded-full px-1 py-1 text-sm whitespace-nowrap"
-                :class="key === step ? 'font-semibold text-base-content' : 'text-base-content/60 hover:text-base-content'"
+                :class="key === step ? 'font-semibold text-base-content' : 'text-base-content/70 hover:text-base-content'"
                 :aria-current="key === step ? 'step' : undefined"
                 :data-testid="`wizard-step-${key}`"
                 @click="go(key)"
               >
                 <span
                   class="grid size-6 place-items-center rounded-full border text-xs font-semibold"
-                  :class="key === step ? 'border-primary bg-primary text-primary-content' : i < index ? 'border-primary/40 text-primary' : 'border-base-300'"
+                  :class="key === step ? 'border-base-content bg-base-content text-base-100' : i < index ? 'border-base-content/40 text-base-content' : 'border-base-300'"
                   >{{ i + 1 }}</span
-                >{{ $t(`wizard.steps.${key}`) }}<span v-if="count(key)" class="badge badge-primary badge-soft badge-sm">{{ number(count(key)!, locale) }}</span
-                ><span v-if="key === 'run' && runLabel" class="text-xs text-primary">{{ runLabel }}</span>
+                >{{ $t(`wizard.steps.${key}`) }}<span v-if="count(key)" class="badge badge-sm border-0 bg-base-content text-base-100">{{ number(count(key)!, locale) }}</span
+                ><span v-if="key === 'run' && runLabel" class="text-xs font-semibold">{{ runLabel }}</span>
               </button>
             </li>
           </template>
         </ol>
         <div class="md:hidden">
           <button type="button" class="flex w-full items-center gap-3 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-left" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
-            <span class="radial-progress text-[10px] text-primary" :style="{ '--value': ((index + 1) / steps.length) * 100, '--size': '2rem', '--thickness': '3px' }" aria-hidden="true">{{ index + 1 }}/{{ steps.length }}</span>
+            <span class="radial-progress text-[10px] text-base-content" :style="{ '--value': ((index + 1) / steps.length) * 100, '--size': '2rem', '--thickness': '3px' }" aria-hidden="true">{{ index + 1 }}/{{ steps.length }}</span>
             <span class="flex-1"
-              ><span class="block text-xs text-base-content/60">{{ $t("wizard.stepOf", { step: index + 1, total: steps.length }) }}</span><b>{{ $t(`wizard.steps.${step}`) }}</b></span
+              ><span class="block text-xs text-base-content/70">{{ $t("wizard.stepOf", { step: index + 1, total: steps.length }) }}</span><b>{{ $t(`wizard.steps.${step}`) }}</b></span
             ><ChevronDown class="size-4" aria-hidden="true" />
           </button>
           <ol v-if="menuOpen" class="menu mt-1 w-full rounded-box border border-base-300 bg-base-100">
             <li v-for="(key, i) in steps" :key="key">
               <button type="button" :class="{ 'menu-active': key === step }" :aria-current="key === step ? 'step' : undefined" @click="go(key), (menuOpen = false)">
-                {{ i + 1 }}. {{ $t(`wizard.steps.${key}`) }}<span v-if="count(key)" class="badge badge-sm">{{ number(count(key)!, locale) }}</span>
+                {{ i + 1 }}. {{ $t(`wizard.steps.${key}`) }}<span v-if="count(key)" class="badge badge-sm border-0 bg-base-content text-base-100">{{ number(count(key)!, locale) }}</span>
               </button>
             </li>
           </ol>
@@ -161,26 +161,26 @@ const menuOpen = ref(false);
       </nav>
 
       <header>
-        <div class="hidden text-xs font-semibold text-base-content/50 md:block">{{ $t("wizard.stepOf", { step: index + 1, total: steps.length }) }}</div>
+        <div class="hidden text-xs font-semibold text-base-content/70 md:block">{{ $t("wizard.stepOf", { step: index + 1, total: steps.length }) }}</div>
         <h2 class="text-xl font-bold">{{ $t(`wizard.titles.${step}`) }}</h2>
-        <p class="text-sm text-base-content/60">{{ $t(`wizard.leads.${step}`) }}</p>
+        <p class="text-sm text-base-content/70">{{ $t(`wizard.leads.${step}`) }}</p>
       </header>
 
       <SourceOrder v-if="step === 'sources'" />
       <RunTab v-else-if="step === 'run'" :blocked="blocked" @review="go('review')" @sources="go('sources')" />
       <SyncSummary v-else-if="step === 'summary'" :overview="overview" :blocked="blocked" @run="go('run')" />
       <ReviewInbox v-else-if="overview" :overview="overview" @changed="load" />
-      <div v-else-if="loadError" class="flex flex-col items-center gap-3 py-12 text-sm text-base-content/60">
+      <div v-else-if="loadError" class="flex flex-col items-center gap-3 py-12 text-sm text-base-content/70">
         {{ $t("contacts.errors.load") }}<button type="button" class="btn btn-sm" @click="load"><RefreshCw class="size-4" />{{ $t("contacts.retry") }}</button>
       </div>
       <div v-else class="grid place-items-center py-12"><span class="loading loading-spinner"></span></div>
 
       <!-- Back, Skip and Next on every step. -->
       <footer class="sticky bottom-16 z-10 lg:bottom-0 flex flex-wrap items-center gap-2 border-t border-base-300 bg-base-200/95 py-3 backdrop-blur" data-testid="wizard-footer">
-        <button v-if="index > 0" type="button" class="btn btn-ghost btn-sm" @click="back"><ArrowLeft class="size-4" />{{ $t(`wizard.steps.${steps[index - 1]}`) }}</button>
+        <button v-if="index > 0" type="button" class="btn btn-ghost btn-sm max-sm:h-11" @click="back"><ArrowLeft class="size-4" />{{ $t(`wizard.steps.${steps[index - 1]}`) }}</button>
         <span class="flex-1"></span>
-        <button v-if="index > 0 && index < steps.length - 1" type="button" class="btn btn-ghost btn-sm" data-testid="wizard-skip" @click="next">{{ $t("wizard.skip") }}</button>
-        <button v-if="index < steps.length - 1" type="button" class="btn btn-primary btn-sm" data-testid="wizard-next" @click="next">
+        <button v-if="index > 0 && index < steps.length - 1" type="button" class="btn btn-ghost btn-sm max-sm:h-11" data-testid="wizard-skip" @click="next">{{ $t("wizard.skip") }}</button>
+        <button v-if="index < steps.length - 1" type="button" class="btn btn-sm max-sm:h-11" :class="step === 'review' && overview?.suggestions.length ? '' : 'btn-primary'" data-testid="wizard-next" @click="next">
           {{ $t(`wizard.steps.${steps[index + 1]}`) }}<ArrowRight class="size-4" />
         </button>
       </footer>
