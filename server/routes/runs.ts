@@ -12,6 +12,7 @@ import { getRun, getRunPhoto, listRuns, saveUndone } from "../src/runs";
 import { googleRateLimiter } from "../src/sync";
 import { skipReads } from "../src/profiles/logins";
 import { getKeptPhotos } from "../src/contacts/keptPhotos";
+import { placeholderSetAfter } from "../src/contacts/placeholders";
 import { undoRun } from "../src/undo";
 import { answeredRevoked } from "../src/googleSignIn";
 
@@ -103,6 +104,8 @@ export function runsRouter(options: { contactsApi?: (auth: OAuth2Client) => Cont
       indexes,
       // Photos marked as kept are never changed by the app, an undo included (CLAUDE.md, photo protection).
       isKept: (contactId) => getKeptPhotos(sessionId).has(contactId),
+      // A photo uploaded by hand after the run is the user's choice, kept or not (issue #127).
+      changedSince: (contactId, since) => placeholderSetAfter(sessionId, contactId, since),
       beforeWrite: async () => void (await limiter.removeTokens(1)),
       onUndone: () => saveUndone(run),
     })

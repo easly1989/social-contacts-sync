@@ -39,6 +39,7 @@ export class FakeBackend {
   /** The server accepts the undo and never gets anywhere (it died, Google is out). */
   undoStuck = false;
   /** Contacts whose photo is marked as kept: an undo leaves them as they are. Contacts an undo fails on (Google said no). */
+  /** Contacts an undo leaves as they are: kept, or a photo set by hand since the run (issue #127). */
   undoKeptIds: string[] = [];
   undoFailIds: string[] = [];
   private undoQueue: { run: RunRecord; index: number }[] = [];

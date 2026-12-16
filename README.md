@@ -327,6 +327,7 @@ The app stays signed in between launches, unless you turn off
 | `history/cleanup/` | backups of merged contacts (all their fields and photos), for undo (kept 90 days) |
 | `cleanup.json` | clean-up choices, such as groups marked *Not duplicates* |
 | `placeholders.json` | which contacts have a photo uploaded by hand on the Contacts page, so a sync can replace it |
+| `placeholder-times.json` | when each of those photos was set, so an undo leaves one uploaded after the sync |
 | `kept-photos.json` | which contacts' photos are kept: the app never replaces them |
 | `profiles.json` | the people read from your exports, searches and scans, and your answers in Sync |
 | `review-queue.json` | the photos a sync left for Sync's *Photos* step, and the ones you turned down |

@@ -119,7 +119,7 @@ export interface ContactResult {
   error?: string;
   /** The photo was put back as it was before this run. */
   undone?: boolean;
-  /** An undo left this entry as it is: the contact's photo is marked as kept, so the app never changes it. */
+  /** An undo left this entry's photo as it is: it is marked as kept, or was set by hand after the entry (issue #127). */
   undoKept?: boolean;
   /** The last undo of this entry failed (Google refused or the link failed); it can be tried again. */
   undoFailed?: boolean;

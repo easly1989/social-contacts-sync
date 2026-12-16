@@ -27,7 +27,7 @@ export function undoSummary(record: RunRecord): { count: number; added: number; 
   };
 }
 
-/** "5 undone, 2 left as they are because you kept them": what an undo did when some photos are kept. */
+/** "5 undone, 2 left as they are because you kept or changed them": what an undo did when some photos are kept or were set by hand since. */
 export function keptSummary(done: number, kept: number): string {
   const { t } = i18n.global;
   return `${t("lastSync.undoneN", { count: done }, done)}, ${t("lastSync.keptN", { count: kept }, kept)}`;
