@@ -110,7 +110,7 @@ export function peopleContactsApi(auth: OAuth2Client): ContactsApi {
       do {
         const res = await people.connections.list({ resourceName: "people/me", pageSize: 1000, personFields, pageToken });
         all.push(...(res.data.connections ?? []));
-        onPage?.(all.length, res.data.totalItems ?? undefined);
+        onPage?.(all.length, res.data.totalPeople ?? res.data.totalItems ?? undefined);
         pageToken = res.data.nextPageToken ?? undefined;
       } while (pageToken);
       return all;

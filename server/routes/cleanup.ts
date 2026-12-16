@@ -3,6 +3,7 @@ import { RateLimiter } from "limiter";
 import { CountryCode } from "libphonenumber-js";
 
 import { CleanupScan, CleanupSummary, DuplicateGroup, MergeBatchPreview, MergeBatchRequest, MergeBatchResult, MergeRequest, ScanProgress } from "../../interfaces/api";
+import { hold, isHeld } from "../src/busy";
 import { deleteFromCache, getFromCache, setInCache } from "../src/cache";
 import { getKeptPhotos } from "../src/contacts/keptPhotos";
 import { getPlaceholders, isPlaceholder } from "../src/contacts/placeholders";
@@ -91,6 +92,9 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
     const api = google(req, res);
     if (!api) return;
     const sessionId = req.sessionID;
+    // Two scans would share one counter.
+    if (isHeld(sessionId, "scan")) return res.status(409).send({ error: "busy" });
+    const release = hold(sessionId, "scan");
     try {
       const prefs = getPrefs(sessionId);
       setInCache(sessionId, "scan_progress", { read: 0 } satisfies ScanProgress);
@@ -108,6 +112,7 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
       res.status(502).send({ error: "google_unavailable" });
     } finally {
       deleteFromCache(sessionId, "scan_progress");
+      release();
     }
   });
 

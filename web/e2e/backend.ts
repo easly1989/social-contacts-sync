@@ -36,6 +36,9 @@ export class FakeBackend {
   /** The server's 409 for an undo while a sync, another undo or a bulk apply runs. */
   undoBusy = false;
   undoPace?: number;
+  /** Contacts whose photo is marked as kept: an undo leaves them as they are. Contacts an undo fails on (Google said no). */
+  undoKeptIds: string[] = [];
+  undoFailIds: string[] = [];
   private undoQueue: { run: RunRecord; index: number }[] = [];
   desktopInfo: DesktopInfo = {
     version: "1.0.0",
@@ -243,8 +246,14 @@ export class FakeBackend {
 
   /** Marks entries undone, and the run once nothing it changed is left. */
   private undoNow(run: RunRecord, indexes: number[]): void {
-    for (const i of indexes) run.results[i].undone = true;
-    if (run.results.every((r) => r.undone || !["added", "replaced", "linked"].includes(r.outcome))) run.undone = true;
+    for (const i of indexes) {
+      const r = run.results[i];
+      delete r.undoFailed;
+      if (this.undoKeptIds.includes(r.contactId)) r.undoKept = true;
+      else if (this.undoFailIds.includes(r.contactId)) r.undoFailed = true;
+      else r.undone = true;
+    }
+    if (run.results.every((r) => r.undone || r.undoKept || !["added", "replaced", "linked"].includes(r.outcome))) run.undone = true;
   }
 
   private telegramRoute(route: Route, pathname: string, request: Request) {

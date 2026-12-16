@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { ArrowLeft, ArrowRight, Check, CircleAlert, FileDown, Image, ImagePlus, Link, ListChecks, RefreshCw, Replace, Search, Undo2 } from "lucide-vue-next";
@@ -14,7 +14,7 @@ import StatTile from "../../components/StatTile.vue";
 import WaitProgress from "../../components/WaitProgress.vue";
 import { api, withGoogleDetail } from "../../api";
 import { dateTime, duration, number } from "../../format";
-import { runUndo, undoable as stillUndoable, undoWholeRun } from "../../runUndo";
+import { runUndo, runUndoShort, undoable as stillUndoable, undoWholeRun } from "../../runUndo";
 import { ContactResult, LinkLookup, ProfileReadsReport, RunRecord } from "../../../../interfaces/api";
 
 // Mockup 3.4 in issue #8.
@@ -59,7 +59,8 @@ const rows = computed(() => {
 });
 const tabCount = (key: string) =>
   (run.value?.results ?? []).filter((r) => (key === "changed" ? changed(r) : key === "errors" ? r.outcome === "error" : key === "noMatch" ? r.outcome === "noMatch" : true)).length;
-const undoable = computed(() => (run.value?.results ?? []).some((r) => changed(r) && !r.undone));
+// The same entries the strip and the counter count: a replaced photo with no earlier one, or a kept photo, can't be put back.
+const undoable = computed(() => (run.value?.results ?? []).some(stillUndoable));
 
 async function load(): Promise<void> {
   try {
@@ -75,7 +76,7 @@ function watchUndo(indexes?: number[]): void {
   undoing.value = true;
   window.clearInterval(poll);
   const settled = () =>
-    !undoable.value || (indexes ?? []).length > 0 && indexes!.every((i) => run.value?.results[i]?.undone);
+    !undoable.value || (indexes ?? []).length > 0 && indexes!.every((i) => run.value?.results[i]?.undone || run.value?.results[i]?.undoKept);
   const check = async () => {
     await load();
     if (settled()) {
@@ -89,6 +90,9 @@ function watchUndo(indexes?: number[]): void {
 
 // "Undo all": asked inside the app, then followed with one count shared with the Dashboard (issue #121).
 const confirming = ref(false);
+const progress = useTemplateRef<{ focus: () => void }>("progress");
+const short = computed(() => (runUndoShort.value?.runId === runId && !runUndo.value ? runUndoShort.value?.count ?? 0 : 0));
+const keptLeft = computed(() => run.value?.results.filter((x) => x.undoKept).length ?? 0);
 const undoError = ref<string>();
 const undoingAll = computed(() => (runUndo.value?.runId === runId ? runUndo.value : undefined));
 watch(
@@ -100,6 +104,8 @@ watch(runUndo, (now, before) => before?.runId === runId && !now && void load());
 async function undoAll(): Promise<void> {
   confirming.value = false;
   undoError.value = await undoWholeRun(run.value!);
+  await nextTick();
+  progress.value?.focus();
 }
 
 async function undoOne(index: number): Promise<void> {
@@ -175,13 +181,15 @@ onUnmounted(() => window.clearInterval(poll));
         <button type="button" class="btn btn-ghost btn-sm max-sm:h-11" @click="exportCsv"><FileDown class="size-4" />{{ $t("report.exportCsv") }}</button>
         <WaitProgress
           v-if="undoingAll"
+          ref="progress"
           class="w-full"
           :done="undoingAll.done"
           :total="undoingAll.total"
           :started-at="undoingAll.startedAt"
           :text="$t('lastSync.undoing', { done: number(undoingAll.done, locale), total: number(undoingAll.total, locale) })"
         />
-        <p v-if="undoError" class="w-full text-xs text-error" role="alert">{{ undoError }}</p>
+        <p v-if="undoError || short" class="w-full text-xs text-error" role="alert">{{ undoError || $t("lastSync.undoCouldNot", { count: number(short, locale) }, short) }}</p>
+        <p v-if="keptLeft" class="w-full text-xs text-base-content/70">{{ $t("lastSync.keptLeft", { done: number(run.results.filter((x) => x.undone).length, locale), kept: number(keptLeft, locale) }) }}</p>
       </section>
 
       <div v-if="review" class="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -281,6 +289,7 @@ onUnmounted(() => window.clearInterval(poll));
                 </td>
                 <td class="pl-0 text-right sm:pl-3">
                   <span v-if="result.undone" class="badge badge-ghost badge-sm">{{ $t("report.undone") }}</span>
+                  <span v-else-if="result.undoKept" class="badge badge-ghost badge-sm">{{ $t("report.undoKept") }}</span>
                   <button v-else-if="changed(result)" type="button" class="btn btn-ghost btn-xs" :disabled="undoing || Boolean(runUndo)" @click="undoOne(index)"><Undo2 class="size-3.5" /><span class="sr-only sm:not-sr-only">{{ $t("report.undo") }}</span></button>
                   <button v-else-if="result.outcome === 'noMatch' && linking !== index" type="button" class="btn btn-ghost btn-xs hidden sm:inline-flex" @click="startLink(index)">
                     <Link class="size-3.5" />{{ $t("links.add") }}

@@ -175,7 +175,10 @@ export function saveUndone(run: RunRecord): void {
   const fresh = historyDir() ? getRun("", run.id) : undefined;
   if (!fresh) return writeRun(run);
   run.results.forEach((r, i) => {
-    if (r.undone && fresh.results[i]) fresh.results[i].undone = true;
+    const f = fresh.results[i];
+    if (!f) return;
+    if (r.undone) f.undone = true;
+    for (const flag of ["undoKept", "undoFailed"] as const) if (r[flag]) f[flag] = true; else delete f[flag];
   });
   if (run.undone && fresh.results.length === run.results.length) fresh.undone = true;
   writeRun(fresh);

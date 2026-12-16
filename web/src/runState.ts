@@ -65,7 +65,7 @@ function onProgress(update: SyncProgress): void {
     run.cancelled = Boolean(update.cancelled);
     // Desktop, window out of sight: a notification says it ended (issue #121).
     const { t } = i18n.global;
-    void notifyDone(t(run.cancelled ? "notify.syncStopped" : "notify.syncDone"), t("dashboard.syncResult", { applied: run.counters.added + run.counters.replaced, queued: run.counters.queued ?? 0 }));
+    void notifyDone(t(run.cancelled ? "notify.syncStopped" : "notify.syncDone"), t("dashboard.syncResult", { applied: run.counters.added + run.counters.replaced, queued: run.counters.queued ?? 0 }), false);
   }
 }
 addHandler(EventType.SyncProgress, onProgress);

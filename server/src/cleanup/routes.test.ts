@@ -250,9 +250,13 @@ test("a running scan reports how many contacts it has read", async (t) => {
   const scanning = call("POST", "/cleanup/scan", { region: "IT" });
   await secondPage;
   assert.deepEqual((await call("GET", "/cleanup/scan/progress")).json, { read: 2, total: 6 });
+  // A second scan of the session would share the counter: it waits for the first.
+  const second = await call("POST", "/cleanup/scan", { region: "IT" });
+  assert.deepEqual([second.status, second.json], [409, { error: "busy" }]);
   release();
   assert.equal((await scanning).status, 200);
   assert.equal((await call("GET", "/cleanup/scan/progress")).json, null);
+  assert.equal((await call("POST", "/cleanup/scan", { region: "IT" })).status, 200);
 });
 
 test("a group bigger than the cap is merged on its own", async (t) => {

@@ -266,3 +266,51 @@ test("desktop: a finished sync with the window out of focus sends a system notif
   await backend.send(EventType.SyncProgress, { progress: 100, syncCount: 3, totalContacts: 10, checked: 10, counters: counters({ added: 3, queued: 2 }), runId: "run-2" });
   await expect.poll(sent).toEqual([{ title: "Sync finished", body: "3 photos applied · 2 in review" }]);
 });
+
+test("photos marked as kept stay: the undo skips them, the counter still ends at N and the strip says so", async ({ page }) => {
+  backend.undoKeptIds = ["c/0", "c/1"];
+  await page.goto("/app");
+  await strip(page).getByRole("button", { name: "Undo all" }).click();
+  await expect(confirmDialog(page)).toContainText("Photos you marked as kept stay as they are.");
+  await confirmDialog(page).getByRole("button", { name: "Undo 7 changes" }).click();
+  await expect(strip(page)).toContainText("5 undone, 2 left as they are because you kept them");
+  await expect(strip(page).getByTestId("last-sync-undone")).toBeVisible();
+  await expect(strip(page).getByRole("alert")).toHaveCount(0);
+  await expect(strip(page).getByRole("button", { name: "Undo all" })).toHaveCount(0);
+  await expect(page.getByTestId("announcer")).toContainText("Undo finished. 7 of 7 changes put back.");
+});
+
+test("a change that couldn't be undone is said, not hidden, and Undo all tries it again", async ({ page }) => {
+  backend.undoFailIds = ["c/3"];
+  await page.goto("/app");
+  await strip(page).getByRole("button", { name: "Undo all" }).click();
+  await confirmDialog(page).getByRole("button", { name: "Undo 7 changes" }).click();
+  await expect(strip(page).getByRole("alert")).toHaveText("1 change couldn't be undone. Undo all tries it again.");
+  await expect(strip(page).getByTestId("last-sync-undone")).toHaveCount(0);
+  await expect(page.getByTestId("announcer")).toContainText("Undo incomplete. 6 of 7 changes put back.");
+  backend.undoFailIds = [];
+  await strip(page).getByRole("button", { name: "Undo all" }).click();
+  await confirmDialog(page).getByRole("button", { name: "Undo 1 change" }).click();
+  await expect(strip(page).getByTestId("last-sync-undone")).toBeVisible();
+  await expect(strip(page).getByRole("alert")).toHaveCount(0);
+});
+
+test("the strip says so when the last sync can't be read", async ({ page }) => {
+  await page.route("**/api/runs/*", (route) => (route.request().url().includes("/photos/") ? route.fallback() : route.fulfill({ status: 500, json: { error: "boom" } })));
+  await page.goto("/app");
+  await expect(page.getByTestId("last-sync-error")).toContainText("The last sync couldn't be read");
+});
+
+test("Undo all is not offered when only replaced photos without a backup are left", async ({ page }) => {
+  backend.runs = [sampleRun()];
+  backend.runs[0].results = [{ contactId: "c/6", name: "Ada", outcome: "replaced", hasPrevious: false, hasPhoto: true }];
+  await page.goto(`/app/history/${backend.runs[0].id}`);
+  await expect(page.getByRole("button", { name: "Undo this sync" })).toBeDisabled();
+});
+
+test("two duplicate scans don't share a counter: the second is refused with the busy message", async ({ page }) => {
+  await page.route("**/api/cleanup/scan", (route) => route.fulfill({ status: 409, json: { error: "busy" } }));
+  await page.goto("/app/cleanup");
+  await page.getByRole("button", { name: "Scan my contacts" }).click();
+  await expect(page.getByText("A sync, an undo or another bulk action is still running")).toBeVisible();
+});

@@ -13,6 +13,9 @@ const tick = ref(0);
 let timer: number | undefined;
 onMounted(() => (timer = window.setInterval(() => tick.value++, 1000)));
 onBeforeUnmount(() => window.clearInterval(timer));
+// The page moves focus here when the wait starts, so a keyboard or screen reader user lands on the count, not on the page top.
+const root = ref<HTMLElement>();
+defineExpose({ focus: () => root.value?.focus() });
 const left = computed(() => {
   void tick.value;
   return props.total && props.startedAt ? timeLeft(props.done, props.total, props.startedAt) : undefined;
@@ -20,7 +23,7 @@ const left = computed(() => {
 </script>
 
 <template>
-  <div role="status" data-testid="wait-progress">
+  <div ref="root" role="status" aria-live="off" tabindex="-1" class="outline-none" data-testid="wait-progress">
     <progress class="progress progress-primary w-full motion-reduce:[&:indeterminate]:animate-none" :value="total ? done : undefined" :max="total || undefined" aria-hidden="true"></progress>
     <p class="mt-1 text-xs text-base-content/60">{{ text }}<template v-if="left !== undefined"> · {{ $t("wait.left", { time: duration(left, locale) }) }}</template></p>
   </div>

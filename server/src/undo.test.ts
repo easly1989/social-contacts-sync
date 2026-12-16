@@ -107,3 +107,46 @@ test("a pin on the source that sent the undone photo isn't put back: the next sy
   await undoRun(r, () => "old", { ...target().target, restorePin: (_id, p) => void pins.push(p) });
   assert.deepEqual(pins, [null]);
 });
+
+test("a kept photo is left as it is, and counts as handled", async () => {
+  const r = run();
+  const { calls, target: t } = target();
+  const undone = await undoRun(r, () => "old", t, { isKept: (id) => id === "c/added" });
+  assert.equal(undone, 1);
+  assert.deepEqual(calls, ["set c/replaced old"]);
+  assert.equal(r.results[0].undoKept, true);
+  assert.equal(r.results[0].undone, undefined);
+  assert.equal(r.undone, true);
+});
+
+test("a kept contact still loses the profile link a run only linked", async () => {
+  const r = run();
+  r.results = [{ contactId: "c/links", outcome: "linked", profiles: [{ url: "https://github.com/bea", network: "GitHub", added: true }] }];
+  const removed: string[] = [];
+  await undoRun(r, () => undefined, { ...target().target, removeLink: async (id, url) => void removed.push(`${id} ${url}`) }, { isKept: () => true });
+  assert.deepEqual(removed, ["c/links https://github.com/bea"]);
+  assert.equal(r.results[0].undone, true);
+});
+
+test("an entry that fails is marked and the rest go on; asking again tries it again", async () => {
+  const r = run();
+  const { calls, target: t } = target();
+  let fail = true;
+  const flaky = { ...t, deletePhoto: async (id: string) => (fail ? Promise.reject(new Error("Google said no")) : void calls.push(`delete ${id}`)) };
+  const silence = console.error;
+  console.error = () => {};
+  try {
+    assert.equal(await undoRun(r, () => "old", flaky), 1);
+  } finally {
+    console.error = silence;
+  }
+  assert.deepEqual(calls, ["set c/replaced old"]);
+  assert.equal(r.results[0].undoFailed, true);
+  assert.equal(r.results[0].undone, undefined);
+  assert.equal(r.undone, undefined);
+  fail = false;
+  assert.equal(await undoRun(r, () => "old", flaky), 1);
+  assert.equal(r.results[0].undoFailed, undefined);
+  assert.equal(r.results[0].undone, true);
+  assert.equal(r.undone, true);
+});

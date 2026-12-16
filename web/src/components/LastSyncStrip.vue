@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { ArrowRight, CircleAlert, RefreshCw, Undo2 } from "lucide-vue-next";
 
@@ -9,7 +9,7 @@ import { api } from "../api";
 import { undoing as bulkUndoing } from "../bulkState";
 import { number, relativeTime } from "../format";
 import { running } from "../runState";
-import { runUndo, undoable, undoWholeRun } from "../runUndo";
+import { runUndo, runUndoShort, undoable, undoWholeRun } from "../runUndo";
 import { RunRecord } from "../../../interfaces/api";
 
 // The last sync, with its one-click "Undo all" (issue #121, mockup D): on the Dashboard and in the sync summary.
@@ -21,6 +21,7 @@ const record = ref<RunRecord>();
 const loading = ref(Boolean(props.runId));
 const confirming = ref(false);
 const error = ref<string>();
+const progress = useTemplateRef<{ focus: () => void }>("progress");
 
 async function load(): Promise<void> {
   loading.value = Boolean(props.runId);
@@ -43,11 +44,14 @@ watch(
 watch(runUndo, (now, before) => before?.runId === props.runId && !now && void load());
 
 const left = computed(() => record.value?.results.filter(undoable).length ?? 0);
+const keptLeft = computed(() => record.value?.results.filter((r) => r.undoKept).length ?? 0);
+const short = computed(() => (runUndoShort.value?.runId === props.runId && !mine.value ? runUndoShort.value?.count ?? 0 : 0));
 const applied = computed(() => (record.value ? record.value.counters.added + record.value.counters.replaced : 0));
 const details = computed(() => {
   const c = record.value?.counters;
   if (!c) return "";
-  return [c.queued ? t("lastSync.toReview", { count: number(c.queued, locale.value) }) : "", c.errors ? t("lastSync.errors", { count: number(c.errors, locale.value) }, c.errors) : "", relativeTime(record.value!.startedAt, locale.value)]
+  const undoneNow = record.value!.results.filter((r) => r.undone).length;
+  return [keptLeft.value ? t("lastSync.keptLeft", { done: number(undoneNow, locale.value), kept: number(keptLeft.value, locale.value) }) : "", c.queued ? t("lastSync.toReview", { count: number(c.queued, locale.value) }) : "", c.errors ? t("lastSync.errors", { count: number(c.errors, locale.value) }, c.errors) : "", relativeTime(record.value!.startedAt, locale.value)]
     .filter(Boolean)
     .join(" · ");
 });
@@ -57,6 +61,8 @@ const blocked = computed(() => running.value || Boolean(bulkUndoing.value) || Bo
 async function undoAll(): Promise<void> {
   confirming.value = false;
   error.value = await undoWholeRun(record.value!);
+  await nextTick();
+  progress.value?.focus();
 }
 </script>
 
@@ -78,20 +84,25 @@ async function undoAll(): Promise<void> {
         <div class="text-xs text-base-content/60">{{ details }}</div>
       </div>
       <template v-if="!mine">
-        <button v-if="left" type="button" class="btn h-11" :disabled="blocked" data-testid="undo-all" @click="confirming = true"><Undo2 class="size-4" aria-hidden="true" />{{ $t("lastSync.undoAll") }}</button>
+        <button v-if="left" type="button" class="btn h-11" :disabled="blocked" :aria-describedby="blocked ? 'undo-blocked-note' : undefined" data-testid="undo-all" @click="confirming = true"><Undo2 class="size-4" aria-hidden="true" />{{ $t("lastSync.undoAll") }}</button>
         <router-link :to="`/app/history/${record.id}`" class="btn btn-ghost h-11">{{ $t("lastSync.details") }}<ArrowRight class="size-4" aria-hidden="true" /></router-link>
       </template>
       <WaitProgress
         v-if="mine"
+        ref="progress"
         class="w-full"
         :done="mine.done"
         :total="mine.total"
         :started-at="mine.startedAt"
         :text="$t('lastSync.undoing', { done: number(mine.done, locale), total: number(mine.total, locale) })"
       />
-      <p v-else-if="left && blocked" class="w-full text-xs text-base-content/60" data-testid="undo-blocked">{{ $t("inbox.busy") }}</p>
-      <p v-if="error" class="flex w-full items-center gap-1.5 text-xs text-error" role="alert"><CircleAlert class="size-4 shrink-0" aria-hidden="true" />{{ error }}</p>
+      <p v-else-if="left && blocked" id="undo-blocked-note" class="w-full text-xs text-base-content/60" data-testid="undo-blocked">{{ $t("inbox.busy") }}</p>
+      <p v-if="error || short" class="flex w-full items-center gap-1.5 text-xs text-error" role="alert"><CircleAlert class="size-4 shrink-0" aria-hidden="true" />{{ error || $t("lastSync.undoCouldNot", { count: number(short, locale) }, short) }}</p>
     </template>
+    <div v-else class="min-w-[14rem] flex-1" data-testid="last-sync-error">
+      <div class="text-xs text-base-content/60">{{ $t("lastSync.title") }}</div>
+      <div class="text-sm text-error">{{ $t("lastSync.loadFailed") }}</div>
+    </div>
     <RunUndoConfirm v-if="confirming" :count="left" @close="confirming = false" @confirm="undoAll" />
   </section>
 </template>

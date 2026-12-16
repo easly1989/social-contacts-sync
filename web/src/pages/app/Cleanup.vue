@@ -12,6 +12,7 @@ import MergePreview from "../../components/cleanup/MergePreview.vue";
 import SharedNumberCard from "../../components/cleanup/SharedNumberCard.vue";
 import WaitProgress from "../../components/WaitProgress.vue";
 import { api, ApiError, withGoogleDetail } from "../../api";
+import { announce } from "../../notify";
 import { browserRegion, cleanupSummary } from "../../cleanupState";
 import { cleanupUndo, undoCleanupAction } from "../../cleanupUndo";
 import { number, relativeTime } from "../../format";
@@ -22,7 +23,7 @@ type Tab = "duplicates" | "shared" | "missing";
 const { locale, t } = useI18n();
 const scan = ref<CleanupScan | null>();
 const scanning = ref(false);
-const scanError = ref(false);
+const scanError = ref<string>();
 const tab = ref<Tab>("duplicates");
 /** The group open in the merge table, and the contact the duplicates table chose to keep. */
 const reviewing = ref<{ groupId: string; keepId: string }>();
@@ -51,15 +52,18 @@ function syncSummary(): void {
 const scanProgress = ref<ScanProgress | null>(null);
 const scanStartedAt = ref(0);
 let scanPoll: number | undefined;
-const scanText = computed(() =>
-  scanProgress.value?.total ? t("cleanup.scanReading", { read: number(scanProgress.value.read, locale.value), total: number(scanProgress.value.total, locale.value) }) : t("cleanup.scanStarting")
-);
+const scanText = computed(() => {
+  const p = scanProgress.value;
+  if (!p?.read) return t("cleanup.scanStarting");
+  return p.total ? t("cleanup.scanReading", { read: number(p.read, locale.value), total: number(p.total, locale.value) }) : t("cleanup.scanReadingCount", { read: number(p.read, locale.value) });
+});
 
 async function runScan(): Promise<void> {
   scanning.value = true;
-  scanError.value = false;
+  scanError.value = undefined;
   scanProgress.value = null;
   scanStartedAt.value = Date.now();
+  announce(t("cleanup.scanStarting"));
   scanPoll = window.setInterval(async () => {
     const progress = await api.scanProgress().catch(() => null);
     if (scanning.value) scanProgress.value = progress;
@@ -69,8 +73,9 @@ async function runScan(): Promise<void> {
     reviewing.value = undefined;
     done.value = undefined;
     syncSummary();
-  } catch {
-    scanError.value = true;
+  } catch (e) {
+    // Another scan of this session is still running: its counter is the one on the page.
+    scanError.value = t(e instanceof ApiError && e.status === 409 ? "inbox.busy" : "cleanup.scanError");
   }
   window.clearInterval(scanPoll);
   scanning.value = false;
@@ -239,7 +244,7 @@ onUnmounted(() => window.clearInterval(scanPoll));
       <div class="mx-auto grid size-14 place-items-center rounded-2xl bg-secondary/10 text-secondary"><Sparkles class="size-7" /></div>
       <h2 class="mt-5 text-lg font-semibold">{{ $t("cleanup.introTitle") }}</h2>
       <p class="mt-2 text-sm text-base-content/70">{{ $t("cleanup.introText") }}</p>
-      <p v-if="scanError" class="mt-4 text-sm text-error">{{ $t("cleanup.scanError") }}</p>
+      <p v-if="scanError" class="mt-4 text-sm text-error">{{ scanError }}</p>
       <button type="button" class="btn btn-primary mt-6" :disabled="scanning" @click="runScan">
         <RefreshCw class="size-4" :class="{ 'animate-spin motion-reduce:animate-none': scanning }" />
         {{ scanning ? $t("cleanup.scanning") : $t("cleanup.scan") }}
@@ -251,7 +256,7 @@ onUnmounted(() => window.clearInterval(scanPoll));
       <div v-if="scanning" class="mb-4 rounded-box border border-base-300 bg-base-100 p-4">
         <WaitProgress :done="scanProgress?.read ?? 0" :total="scanProgress?.total" :started-at="scanStartedAt" :text="scanText" />
       </div>
-      <div v-if="scanError" class="alert alert-error mb-4 text-sm" role="alert">{{ $t("cleanup.scanError") }}</div>
+      <div v-if="scanError" class="alert alert-error mb-4 text-sm" role="alert">{{ scanError }}</div>
       <div v-if="done" class="alert mb-4 text-sm" :class="done.undone ? '' : 'alert-success alert-soft'" role="status">
         <CircleCheck class="size-4" />
         <span class="flex-1">{{ done.undone ? done.undoneMessage : done.message }}</span>
