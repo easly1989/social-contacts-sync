@@ -204,6 +204,21 @@ test("Skip all takes the whole To look at group, and its Undo brings it back (is
   await expect(page.getByTestId("inbox-count")).toHaveText("31 contacts to review");
 });
 
+test("on a phone the undo bar sits above the steps and the tab bar (issue #118)", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  backend.profiles!.suggestions = [safeCard("ar", "Anna Rossi", 1), lowCard("dg", "Davide Gallo", 3), lowCard("lb", "Laura Bruno", 4)];
+  await page.goto("/app/sync?step=review");
+  await page.getByTestId("skip-all").click();
+  const bar = page.getByTestId("undo-bar");
+  await expect(bar).toContainText("Skipped 2 contacts.");
+  const barBox = (await bar.boundingBox())!;
+  const footerBox = (await page.getByTestId("wizard-footer").boundingBox())!;
+  expect(barBox.y + barBox.height).toBeLessThanOrEqual(footerBox.y);
+  await screenshot(page, "75f-inbox-undo-phone", { fullPage: false });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await screenshot(page, "75f-inbox-undo-phone-dark", { fullPage: false });
+});
+
 test("To look at, with the keyboard: 1–9 pick a photo, Enter confirms, S skips, ↓ goes on (issue #118)", async ({ page }) => {
   backend.profiles!.suggestions = [
     photoCard("mr", "Marco Rossi", ["whatsapp", "gravatar"]),
