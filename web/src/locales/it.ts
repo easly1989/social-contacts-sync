@@ -123,12 +123,13 @@ const it: typeof en = {
   },
   runTab: {
     optionsTitle: "Cosa fa la sincronizzazione",
-    optionsLead: "Quello che è sicuro viene applicato; il resto ti aspetta in Foto.",
+    optionsLead: "Quello che è sicuro viene applicato; il resto ti aspetta in Da rivedere.",
+    blocked: "Da rivedere sta applicando o annullando dei contatti. Una sincronizzazione può partire quando finisce.",
     options: {
       fillMissing: { title: "Completa le foto mancanti", text: "I contatti senza foto ricevono la prima trovata." },
       updatePinned: { title: "Aggiorna le foto fissate", text: "Una foto che segue una sorgente cambia quando cambia la foto di quella sorgente." },
       lookDifferent: { title: "Cerca foto diverse", text: "Contatti che hanno già una foto: quelle diverse trovate aspettano in Foto." },
-      decideAll: { title: "Decido io ogni contatto", text: "Non viene applicato niente: ogni foto trovata aspetta in Foto." },
+      decideAll: { title: "Decido io ogni contatto", text: "Non viene applicato niente: ogni foto trovata aspetta in Da rivedere." },
     },
     cap: "Profili letti con il tuo accesso, per rete",
     capHint: "Leggerne pochi alla volta somiglia a una persona che naviga. Gli altri aspettano la prossima sincronizzazione.",

@@ -1,6 +1,7 @@
 import { computed, reactive } from "vue";
 
 import { api } from "./api";
+import { i18n } from "./i18n";
 import { addHandler } from "./services/ws";
 import { linkedinRereads } from "./profileLinks";
 import { syncPrefs } from "./syncPrefs";
@@ -91,7 +92,10 @@ export function startRun(sources: SourceKey[]): void {
     reads_cap: String(readsCap),
     linkedin_rereads: String(linkedinRereads.value),
   });
-  void fetch(`/api/init_sync?${params}`, { credentials: "include" });
+  // Review is applying contacts or undoing (issue #118): the server holds a sync back, said where the sync would show its progress.
+  void fetch(`/api/init_sync?${params}`, { credentials: "include" }).then((response) => {
+    if (response.status === 409) run.error = i18n.global.t("inbox.busy");
+  });
 }
 
 export async function stopRun(): Promise<void> {

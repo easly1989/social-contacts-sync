@@ -2,7 +2,7 @@ import { test, expect, Page } from "@playwright/test";
 
 import { FakeBackend, screenshot } from "./backend";
 import { sampleProfiles } from "./fixtures";
-import { EventType, ProfileSuggestion, SocialPerson } from "../../interfaces/api";
+import { bulkLinkMax, EventType, ProfileSuggestion, SocialPerson } from "../../interfaces/api";
 
 // Sync's review inbox (issues #61, #65, #81, #107, #118), with the backend mocked.
 let backend: FakeBackend;
@@ -325,6 +325,46 @@ test("Apply all safe, Skip all and Search wait while a sync runs (issue #118)", 
   await backend.send(EventType.SyncProgress, { progress: 100, syncCount: 0, totalContacts: 10, checked: 10, counters: { added: 0, replaced: 0, kept: 0, alreadyHadPhoto: 0, noMatch: 0, errors: 0 }, runId: "run-9" });
   await expect(page.getByTestId("apply-safe")).toBeEnabled();
   await expect(page.getByTestId("skip-all")).toBeEnabled();
+});
+
+test("Start waits while Review applies contacts, and a sync the server holds back says so (issue #118)", async ({ page }) => {
+  backend.profiles!.bulk = { running: true, done: 1, total: 5, contacts: 1, profiles: 1, photos: 1, failed: [] };
+  await page.goto("/app/sync?step=run");
+  await expect(page.getByTestId("run-blocked")).toContainText("Review is applying or undoing contacts.");
+  await expect(page.getByTestId("run-start")).toBeDisabled();
+  await screenshot(page, "75h-run-blocked", { fullPage: false });
+  backend.profiles!.bulk = { running: false, done: 5, total: 5, contacts: 5, profiles: 5, photos: 5, failed: [], finishedAt: new Date().toISOString() };
+  await expect(page.getByTestId("run-start")).toBeEnabled({ timeout: 8000 });
+  await expect(page.getByTestId("run-blocked")).toHaveCount(0);
+
+  // Another tab started a bulk apply meanwhile: the server answers 409 and the run says why.
+  await page.route("**/api/init_sync*", (route) => route.fulfill({ status: 409, json: { error: "busy" } }));
+  await page.getByTestId("run-start").click();
+  await expect(page.getByRole("alert")).toContainText("A sync, an undo or another bulk action is still running.");
+});
+
+test("Skip all says why it failed, and takes a huge group in several requests (issue #118)", async ({ page }) => {
+  backend.profiles!.suggestions = Array.from({ length: bulkLinkMax + 1 }, (_, i) => lowCard(`l${i}`, `Look ${i}`, i));
+  await page.goto("/app/sync?step=review");
+  await page.route("**/api/profiles/skip_many", (route) => route.fulfill({ status: 409, json: { error: "busy" } }));
+  await page.getByTestId("skip-all").click();
+  await expect(page.getByRole("alert").filter({ hasText: "A sync, an undo or another bulk action is still running." })).toBeVisible();
+  await page.route("**/api/profiles/skip_many", (route) => route.fulfill({ status: 413, json: { error: "too_many", max: bulkLinkMax } }));
+  await page.getByTestId("skip-all").click();
+  await expect(page.getByRole("alert").filter({ hasText: "That is too many contacts for one go" })).toBeVisible();
+  await page.unroute("**/api/profiles/skip_many");
+  await page.getByTestId("skip-all").click();
+  await expect(page.getByTestId("undo-text")).toHaveText("Skipped 10,001 contacts.");
+  expect(backend.profileRequests.filter((r) => r.route === "/skip_many").map((r) => r.body.contactIds.length)).toEqual([bulkLinkMax, 1]);
+});
+
+test("the Undo is offered by the server's clock, not the page's (issue #118)", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(Date.now() + 86_400_000));
+  backend.profiles!.suggestions = [safeCard("ar", "Anna Rossi", 1), lowCard("dg", "Davide Gallo", 3)];
+  await page.goto("/app/sync?step=review");
+  await page.getByTestId("apply-safe").click();
+  backend.finishBulk();
+  await expect(page.getByTestId("undo-text")).toHaveText("Applied 1 contact: 1 photo, 1 profile linked.", { timeout: 8000 });
 });
 
 test("the Undo is offered again on coming back within 30 seconds, and not once undone or later (issue #118)", async ({ page }) => {

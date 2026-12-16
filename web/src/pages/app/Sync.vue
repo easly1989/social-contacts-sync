@@ -14,6 +14,7 @@ import { api } from "../../api";
 import { number } from "../../format";
 import { socialLogins } from "../../loginSearch";
 import { loadReviewCount, reviewCount } from "../../reviewState";
+import { undoing } from "../../bulkState";
 import { run, running } from "../../runState";
 import { signInAgainIfNeeded } from "../../signInAgain";
 import { notify, notifyError } from "../../toasts";
@@ -62,7 +63,7 @@ let poll: number | undefined;
 const busy = computed(
   () => running.value || overview.value?.search.running || overview.value?.bulk?.running || overview.value?.loginSearch?.running || overview.value?.scans?.some((s) => s.running)
 );
-onMounted(() => (poll = window.setInterval(() => busy.value && step.value !== "run" && void load(), 2500)));
+onMounted(() => (poll = window.setInterval(() => busy.value && (step.value !== "run" || overview.value?.bulk?.running) && void load(), 2500)));
 onBeforeUnmount(() => window.clearInterval(poll));
 // A finished sync leaves new cards.
 watch(
@@ -104,6 +105,8 @@ watch(
   }
 );
 
+// Review writes the address book in bulk, or an undo of it runs: a sync would work from older photos (issue #118).
+const blocked = computed(() => Boolean(overview.value?.bulk?.running) || Boolean(undoing.value));
 const count = (key: Step) => (key === "review" ? overview.value?.suggestions.length : undefined);
 const runLabel = computed(() => (running.value ? `${Math.floor(run.progress)}%` : ""));
 const menuOpen = ref(false);
@@ -164,8 +167,8 @@ const menuOpen = ref(false);
       </header>
 
       <SourceOrder v-if="step === 'sources'" />
-      <RunTab v-else-if="step === 'run'" @review="go('review')" @sources="go('sources')" />
-      <SyncSummary v-else-if="step === 'summary'" :overview="overview" @run="go('run')" />
+      <RunTab v-else-if="step === 'run'" :blocked="blocked" @review="go('review')" @sources="go('sources')" />
+      <SyncSummary v-else-if="step === 'summary'" :overview="overview" :blocked="blocked" @run="go('run')" />
       <ReviewInbox v-else-if="overview" :overview="overview" @changed="load" />
       <div v-else-if="loadError" class="flex flex-col items-center gap-3 py-12 text-sm text-base-content/60">
         {{ $t("contacts.errors.load") }}<button type="button" class="btn btn-sm" @click="load"><RefreshCw class="size-4" />{{ $t("contacts.retry") }}</button>

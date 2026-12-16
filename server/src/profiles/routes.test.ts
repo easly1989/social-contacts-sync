@@ -6,7 +6,10 @@ import { AddressInfo } from "net";
 import { bulkLinkMax, ProfileScanState, SocialPerson } from "../../../interfaces/api";
 import { profilesRouter, ScanNetwork } from "../../routes/profiles";
 import { runsRouter } from "../../routes/runs";
-import { deleteFromCache, getFromCache, setInCache } from "../cache";
+import { jsonBodies } from "../bodyLimits";
+import { deleteFromCache, setInCache } from "../cache";
+import * as gapi from "../gapi";
+import { startSync } from "../sync";
 import { setKeptPhoto } from "../contacts/keptPhotos";
 import { getPins, photoHash, setPin } from "../contacts/photoPins";
 import { ReadProfile, saveReads } from "./rereads";
@@ -31,7 +34,7 @@ const people: Person[] = [
 // A real 400 px picture, so To review's rules (issue #104) can read its size.
 const jpeg = testJpeg(400, 400, 1);
 
-async function start(t: { after(fn: () => void): void }, sessionId: string, loginReader?: ReadProfile, readLook: ReadLook = async () => undefined) {
+async function start(t: { after(fn: () => void): void }, sessionId: string, loginReader?: ReadProfile, readLook: ReadLook = async () => undefined, sleep: (ms: number) => Promise<void> = async () => {}) {
   delete process.env.SCS_DESKTOP; // in memory
   const google = new FakeContacts(people, { "people/ec": "T0xE" });
   const scanned: SocialPerson[] = [{ id: "instagram:elena_conti", network: "instagram", url: "https://instagram.com/elena_conti", handle: "elena_conti", name: "Elena Conti", photoUrl: "https://scontent.cdninstagram.com/e.jpg", source: "scan", relation: "follower" }];
@@ -57,13 +60,14 @@ async function start(t: { after(fn: () => void): void }, sessionId: string, logi
     return new Response("{}", { status: 404 });
   }) as typeof fetch;
   const app = express();
-  app.use(express.json({ limit: "5mb" }));
+  app.use(jsonBodies("/api"));
   app.use((req, _res, next) => {
     (req as unknown as { sessionID: string }).sessionID = sessionId;
     next();
   });
-  app.use("/api", profilesRouter({ contactsApi: () => google, desktop, fetchImpl, sleep: async () => {}, loginReader: () => loginReader, whatsapp: async () => whatsapp.lookup, readLook }));
+  app.use("/api", profilesRouter({ contactsApi: () => google, desktop, fetchImpl, sleep, loginReader: () => loginReader, whatsapp: async () => whatsapp.lookup, readLook }));
   app.use("/api", runsRouter({ contactsApi: () => google }));
+  app.get("/api/init_sync", startSync);
   setInCache(sessionId, "gauth", {});
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
@@ -252,28 +256,81 @@ test("inbox: a bulk apply reports its own History entries and skips kept photos;
   assert.equal((await call("POST", "/profiles/skip_many", { contactIds: ["../etc"] })).status, 400);
 });
 
-test("inbox: bulk writes wait for a sync or an undo, and refuse more contacts than one request takes (issue #118)", async (t) => {
-  const { call, undo } = await start(t, "profiles-118b");
-  const items = [{ contactId: "people/dg", name: "Davide Gallo", personIds: ["instagram:elena_conti"] }];
-  for (const [key, value] of [["sync_running", true], ["undo_running", 1]] as const) {
-    setInCache("profiles-118b", key, value);
-    assert.equal((await call("POST", "/profiles/link_many", { items })).status, 409, key);
-    assert.equal((await call("POST", "/profiles/skip_many", { contactIds: ["people/dg"] })).status, 409, key);
-    // Taking a skip back is not held up.
-    assert.equal((await call("POST", "/profiles/unskip", { contactIds: ["people/dg"] })).status, 200, key);
-    setInCache("profiles-118b", key, key === "sync_running" ? false : 0);
-  }
-  const many = Array.from({ length: bulkLinkMax + 1 }, (_, i) => ({ contactId: `people/c${i}`, personIds: ["instagram:elena_conti"] }));
-  assert.deepEqual(await call("POST", "/profiles/link_many", { items: many }), { status: 413, json: { error: "too_many", max: bulkLinkMax } });
-  assert.equal((await call("POST", "/profiles/skip_many", { contactIds: many.map((m) => m.contactId) })).status, 413);
+const gate = () => {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => (open = resolve));
+  return { wait, open };
+};
+const until = async (done: () => Promise<boolean>) => {
+  for (let i = 0; i < 100 && !(await done()); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(await done(), true);
+};
 
-  // An undo counts as running until it ends.
+test("inbox: a bulk apply, a sync and an undo wait for one another (issue #118)", async (t) => {
+  const pause = gate();
+  const { google, call, undo } = await start(t, "profiles-118b", undefined, async () => undefined, () => pause.wait);
+  const items = [{ contactId: "people/dg", name: "Davide Gallo", personIds: ["instagram:elena_conti"] }];
   await call("POST", "/profiles/scan/start", { network: "instagram", acceptRisk: true });
-  await call("POST", "/profiles/link", { contactId: "people/ec", personIds: ["instagram:elena_conti"] });
+  const linkMany = async () => (await call("POST", "/profiles/link_many", { items })).status;
+
+  // A bulk apply holds a sync back, and a second bulk apply.
+  assert.equal(await linkMany(), 200);
+  assert.equal((await call("GET", "/init_sync?sources=gravatar")).status, 409);
+  assert.equal(await linkMany(), 409);
+  pause.open();
+  await until(async () => !(await call("GET", "/profiles")).json.bulk.running);
+
+  // Two syncs on one session: the guard holds until both end.
+  const syncs = [gate(), gate()];
+  let started = 0;
+  t.mock.method(gapi, "listContacts", async () => {
+    await syncs[started++].wait;
+    throw new Error("Google is down");
+  });
+  setInCache("profiles-118b", "ws", { readyState: 3, close() {}, send() {} });
+  t.mock.method(console, "error", () => {});
+  assert.equal((await call("GET", "/init_sync?sources=gravatar")).status, 200);
+  assert.equal((await call("GET", "/init_sync?sources=gravatar")).status, 200);
+  await until(async () => started === 2);
+  assert.equal(await linkMany(), 409);
+  assert.equal((await call("POST", "/profiles/skip_many", { contactIds: ["people/dg"] })).status, 409);
+  // Taking a skip back is not held up.
+  assert.equal((await call("POST", "/profiles/unskip", { contactIds: ["people/dg"] })).status, 200);
+  syncs[0].open();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(await linkMany(), 409, "the second sync still runs");
+  syncs[1].open();
+  await until(async () => (await linkMany()) !== 409);
+
+  // An undo holds back the same, and a second undo.
+  await call("POST", "/profiles/link", { contactId: "people/ec", personIds: ["instagram:elena_conti"], usePhoto: true });
   const [review] = (await call("GET", "/runs")).json;
+  const restoring = gate();
+  const setPhoto = google.setPhoto.bind(google);
+  google.setPhoto = async (...args: Parameters<typeof setPhoto>) => (await restoring.wait, setPhoto(...args));
+  assert.equal((await call("POST", `/runs/${review.id}/undo`, {})).status, 202);
+  assert.equal((await call("POST", `/runs/${review.id}/undo`, {})).status, 409);
+  assert.equal((await call("GET", "/init_sync?sources=gravatar")).status, 409);
+  assert.equal(await linkMany(), 409);
+  restoring.open();
   await undo(review.id);
-  for (let i = 0; i < 50 && getFromCache("profiles-118b", "undo_running") !== 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(getFromCache("profiles-118b", "undo_running"), 0);
+  await until(async () => (await call("GET", "/init_sync?sources=gravatar")).status === 200);
+});
+
+test("inbox: the bulk routes take more than the default body, others do not, and the contacts per request are capped (issue #118)", async (t) => {
+  const { base } = await start(t, "profiles-118c");
+  const post = async (route: string, body: unknown) => {
+    const response = await fetch(`${base}${route}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return { status: response.status, json: await response.json().catch(() => undefined) };
+  };
+  const junk = Array.from({ length: 5000 }, () => ({ junk: "x".repeat(40) }));
+  assert.equal((await post("/profiles/link", { items: junk })).status, 413);
+  assert.deepEqual(await post("/profiles/link_many", { items: junk }), { status: 400, json: { error: "invalid_request" } });
+  assert.equal((await post("/profiles/link_many", { items: Array.from({ length: 150_000 }, () => ({ junk: "x".repeat(40) })) })).status, 413);
+
+  const many = Array.from({ length: bulkLinkMax + 1 }, (_, i) => ({ contactId: `people/c${i}`, personIds: ["instagram:elena_conti"] }));
+  assert.deepEqual(await post("/profiles/link_many", { items: many }), { status: 413, json: { error: "too_many", max: bulkLinkMax } });
+  assert.equal((await post("/profiles/skip_many", { contactIds: many.map((m) => m.contactId) })).status, 413);
 });
 
 test("links with a photo from before pins become pins once (issue #78)", async (t) => {

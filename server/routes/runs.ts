@@ -1,5 +1,6 @@
 import express, { Request, Response } from "express";
 
+import { hold, isHeld } from "../src/busy";
 import { getFromCache, setInCache } from "../src/cache";
 import { listContacts, OAuth2Client } from "../src/gapi";
 import { removeContactLink } from "../src/contactLinks";
@@ -81,13 +82,15 @@ export function runsRouter(options: { contactsApi?: (auth: OAuth2Client) => Cont
     if (!gAuth) return res.status(401).send({ error: "not_signed_in" });
     const run = getRun(req.sessionID, String(req.params.id));
     if (!run) return res.status(404).send({ error: "not_found" });
+    // Two undos would each work from the run they read (issue #118).
+    if (isHeld(req.sessionID, "undo")) return res.status(409).send({ error: "busy" });
 
     const indexes = Array.isArray(req.body?.indexes) ? req.body.indexes.filter(Number.isInteger) : undefined;
     const sessionId = req.sessionID;
     const limiter = googleRateLimiter();
     const api = (options.contactsApi ?? peopleContactsApi)(gAuth);
     // Review's bulk writes wait while an undo runs (issue #118).
-    setInCache(sessionId, "undo_running", (getFromCache(sessionId, "undo_running") ?? 0) + 1);
+    const release = hold(sessionId, "undo");
     undoRun(run, (index) => getRunPhoto(sessionId, run.id, index, "previous"), {
       setPhoto: async (contactId, photo) => void (await api.setPhoto(contactId, photo)),
       deletePhoto: (contactId) => api.deletePhoto(contactId),
@@ -105,7 +108,7 @@ export function runsRouter(options: { contactsApi?: (auth: OAuth2Client) => Cont
         console.error(`Undoing run ${run.id} failed:`, e);
         saveUndone(run);
       })
-      .finally(() => setInCache(sessionId, "undo_running", (getFromCache(sessionId, "undo_running") ?? 1) - 1));
+      .finally(release);
     res.status(202).send({ ok: true });
   });
 

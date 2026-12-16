@@ -16,7 +16,7 @@ import { sourceInfo } from "../../sources";
 import { ProfilesOverview, SocialNetwork, SourceId, SourceKey } from "../../../../interfaces/api";
 
 // Sync › Summary (issues #107, #118): what the session did, what didn't finish with its fix, the report and undo.
-const props = defineProps<{ overview?: ProfilesOverview }>();
+const props = defineProps<{ overview?: ProfilesOverview; blocked?: boolean }>();
 const emit = defineEmits<{ run: [] }>();
 const { t, locale } = useI18n();
 
@@ -64,9 +64,9 @@ async function readAgain(network: string): Promise<void> {
             <button v-if="(item.key === 'whatsapp' || item.key === 'telegram') && reconnecting !== item.key" type="button" class="btn btn-sm" @click="reconnecting = item.key">
               {{ $t("runTab.reconnect", { source: nameOf(item.key) }) }}
             </button>
-            <button type="button" class="btn btn-sm btn-primary" @click="again(item.key)"><RefreshCw class="size-4" />{{ $t("summary.runOnly", { source: nameOf(item.key) }) }}</button>
+            <button type="button" class="btn btn-sm btn-primary" :disabled="blocked" :title="blocked ? $t('runTab.blocked') : undefined" @click="again(item.key)"><RefreshCw class="size-4" />{{ $t("summary.runOnly", { source: nameOf(item.key) }) }}</button>
           </template>
-          <button v-else type="button" class="btn btn-sm btn-warning" @click="readAgain(item.key)">{{ $t("summary.readAgain", { network: networkInfo[item.key as SocialNetwork]?.name ?? item.key }) }}</button>
+          <button v-else type="button" class="btn btn-sm btn-warning" :disabled="blocked" :title="blocked ? $t('runTab.blocked') : undefined" @click="readAgain(item.key)">{{ $t("summary.readAgain", { network: networkInfo[item.key as SocialNetwork]?.name ?? item.key }) }}</button>
           <div v-if="reconnecting === item.key" class="w-full pl-11">
             <WhatsAppLink v-if="item.key === 'whatsapp'" :size="160" />
             <TelegramLink v-else class="max-w-sm" />

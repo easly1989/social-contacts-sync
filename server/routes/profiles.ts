@@ -23,6 +23,7 @@ import { photoKey } from "../src/contacts/model";
 import { getPins, photoHash, setPin } from "../src/contacts/photoPins";
 import { desktopReader, getReads, lookupWithLogin, pinnedProfiles, ReadProfile, readsWithLogin, RereadNetwork } from "../src/profiles/rereads";
 import { cachedPhoto, cachePhoto } from "../src/profiles/photoCache";
+import { hold, isHeld } from "../src/busy";
 import { checkedQueue, loadQueue, publicEntry, QueueData, queuedImage, ReadLook, resolveEntry, saveQueue, StoredEntry } from "../src/profiles/queue";
 import { photoFacts, PhotoFacts, worthOffering } from "../src/photoRules";
 import { migrateReviewHistory } from "../src/profiles/history";
@@ -273,7 +274,7 @@ export function profilesRouter(options: Options = {}): express.Router {
       scans: await scanStates(req, data),
       suggestions: cards,
       linked: data.linked.map(({ previousPhoto: _p, addedLink: _a, ...rest }) => rest).reverse(),
-      bulk: getFromCache(req.sessionID, "profiles_bulk"),
+      bulk: publicBulk(getFromCache(req.sessionID, "profiles_bulk")),
       loginSearch: getFromCache(req.sessionID, "profiles_login_search"),
     };
   }
@@ -617,13 +618,15 @@ export function profilesRouter(options: Options = {}): express.Router {
   // Several contacts at once (issue #65), in the background at Google's pace.
   const bulkState = (req: Request): ProfileBulkState | undefined => getFromCache(req.sessionID, "profiles_bulk");
   // A sync or an undo writes the same photos and profiles.json from an older snapshot: a bulk write waits for it (issue #118).
-  const working = (req: Request): boolean => getFromCache(req.sessionID, "sync_running") === true || getFromCache(req.sessionID, "undo_running") > 0;
+  const working = (req: Request): boolean => isHeld(req.sessionID, "sync") || isHeld(req.sessionID, "undo");
+  // How long ago it ended, by the server's clock: the page's may differ.
+  const publicBulk = (state?: ProfileBulkState): ProfileBulkState | undefined => (state?.finishedAt ? { ...state, finishedAgo: Date.now() - Date.parse(state.finishedAt) } : state);
 
   router.post("/profiles/link_many", (req: Request, res: Response) => {
     if (!jsonOnly(req, res)) return;
     const api = google(req, res);
     if (!api) return;
-    if (bulkState(req)?.running || working(req)) return res.status(409).send({ error: "busy" });
+    if (isHeld(req.sessionID, "bulk") || working(req)) return res.status(409).send({ error: "busy" });
     const items: unknown[] = Array.isArray(req.body?.items) ? req.body.items : [];
     if (items.length > bulkLinkMax) return res.status(413).send({ error: "too_many", max: bulkLinkMax });
     const requests = items.map((item) => linkRequest(item as Record<string, unknown>)).filter((r): r is ProfileLinkRequest => Boolean(r));
@@ -633,6 +636,8 @@ export function profilesRouter(options: Options = {}): express.Router {
     setInCache(sessionId, "profiles_bulk", state);
     setInCache(sessionId, "profiles_bulk_stop", false);
     const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+    // A sync and an undo wait for it; kept outside the session cache, which expires after an hour.
+    const release = hold(sessionId, "bulk");
     void (async () => {
       for (const request of requests) {
         if (getFromCache(sessionId, "profiles_bulk_stop") === true) {
@@ -658,13 +663,16 @@ export function profilesRouter(options: Options = {}): express.Router {
           }
         }
         state.done++;
+        // A long bulk must not expire from the cache while it runs.
+        setInCache(sessionId, "profiles_bulk", state);
         // Google allows about one contact change a second.
         await sleep(1000);
       }
       state.running = false;
       state.finishedAt = new Date().toISOString();
+      setInCache(sessionId, "profiles_bulk", state);
       setInCache(sessionId, "profiles_contacts", undefined);
-    })();
+    })().finally(release);
     res.send(state);
   });
 

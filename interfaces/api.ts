@@ -617,8 +617,9 @@ export interface ProfileBulkState {
   stopped?: boolean;
   /** The History entries it wrote, per Review run, so one undo takes back the whole batch (issue #118). */
   undo?: { runId: string; indexes: number[] }[];
-  /** When it ended: the page offers the Undo again for 30 seconds after, also when it was away meanwhile. */
+  /** When it ended, and how long ago by the server's clock: the page offers the Undo again for 30 seconds after, also when it was away meanwhile. */
   finishedAt?: string;
+  finishedAgo?: number;
 }
 
 /** The most contacts one POST /api/profiles/link_many takes (Apply all safe sends the rest on the next click). */

@@ -326,7 +326,8 @@ export class FakeBackend {
     const body = request.headers()["content-type"]?.startsWith("application/json") ? request.postDataJSON() : request.postData() ?? undefined;
     if (sub !== "/") this.profileRequests.push({ route: sub, body, query: new URL(request.url()).search });
     const drop = (contactId: string) => (data.suggestions = data.suggestions.filter((s) => s.contactId !== contactId));
-    if (sub === "/") return route.fulfill({ json: data });
+    // The server says how long ago a bulk ended, by its own clock (issue #118).
+    if (sub === "/") return route.fulfill({ json: data.bulk?.finishedAt ? { ...data, bulk: { ...data.bulk, finishedAgo: Date.now() - Date.parse(data.bulk.finishedAt) } } : data });
     if (sub === "/import") {
       const network = new URL(request.url()).searchParams.get("network")!;
       const source = data.sources.find((s) => s.network === network)!;

@@ -121,12 +121,13 @@ export default {
   },
   runTab: {
     optionsTitle: "What the sync does",
-    optionsLead: "What is safe is applied; everything else waits in Photos for you.",
+    optionsLead: "What is safe is applied; everything else waits in Review for you.",
+    blocked: "Review is applying or undoing contacts. A sync can start when it ends.",
     options: {
       fillMissing: { title: "Fill in missing photos", text: "Contacts without a photo get the first one found." },
       updatePinned: { title: "Update pinned photos", text: "A photo that follows a source changes when that source's photo changes." },
       lookDifferent: { title: "Look for different photos", text: "Contacts that already have a photo: different ones found wait in Photos." },
-      decideAll: { title: "I decide every contact", text: "Nothing is applied: every photo found waits in Photos." },
+      decideAll: { title: "I decide every contact", text: "Nothing is applied: every photo found waits in Review." },
     },
     cap: "Profiles read with your login, per network",
     capHint: "Reading few at a time looks like a person browsing. The rest wait for the next sync.",

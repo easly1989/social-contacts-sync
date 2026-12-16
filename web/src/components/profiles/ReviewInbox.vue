@@ -7,6 +7,7 @@ import ContactAvatar from "../ContactAvatar.vue";
 import ProfileList from "./ProfileList.vue";
 import ProfileSources from "./ProfileSources.vue";
 import { api, ApiError } from "../../api";
+import { undoing } from "../../bulkState";
 import { number } from "../../format";
 import { confirmLoginSearch, loginSearchNetworks, signedIn } from "../../loginSearch";
 import { initialPick, linkRequest, photoCandidates, preferSource, ProfilePick } from "../../profilePick";
@@ -86,7 +87,6 @@ const empty = computed(() => named(groups.value.none));
 const bulk = computed<ProfileBulkState | undefined>(() => props.overview.bulk);
 const searching = computed(() => Boolean(props.overview.loginSearch?.running));
 // A sync or an undo writes the same photos from an older snapshot: nothing is applied, skipped or searched in bulk meanwhile.
-const undoing = ref<{ done: number; total: number }>();
 const working = computed(() => Boolean(bulk.value?.running) || searching.value || syncRunning.value || Boolean(undoing.value));
 
 // Safe: a table, three rows until opened, then every row by pages.
@@ -126,14 +126,19 @@ function announce(text: string, undo: () => Promise<void>, ms = undoWindow): voi
 }
 onBeforeUnmount(() => window.clearTimeout(expire));
 
+/** What went wrong with a bulk request: busy with something else, too many contacts, or the usual. */
+function bulkError(e: unknown, fallback: string): string {
+  const key = e instanceof ApiError && e.status === 409 ? "inbox.busy" : e instanceof ApiError && e.status === 413 ? "inbox.tooMany" : fallback;
+  return t(key, { max: number(bulkLinkMax, locale.value) });
+}
+
 async function applySafe(): Promise<void> {
   const safe = groups.value.safe;
   try {
     await api.linkProfilesInBulk(safe.slice(0, bulkLinkMax).map((s) => linkRequest(s, picks[s.contactId])));
     if (safe.length > bulkLinkMax) notify(t("inbox.partial", { count: number(bulkLinkMax, locale.value) }));
   } catch (e) {
-    const key = e instanceof ApiError && e.status === 409 ? "inbox.busy" : e instanceof ApiError && e.status === 413 ? "inbox.tooMany" : "profiles.errors.link";
-    notifyError(t(key, { max: number(bulkLinkMax, locale.value) }), e);
+    notifyError(bulkError(e, "profiles.errors.link"), e);
   }
   emit("changed");
 }
@@ -157,11 +162,12 @@ watch(
 // A bulk that ended less than 30 seconds ago can be undone, also when the page was somewhere else meanwhile.
 onMounted(() => bulk.value && !bulk.value.running && void offerUndo(bulk.value));
 
-/** Offers one Undo for what a bulk link wrote, for what is left of the 30 seconds; entries undone already are left out. */
+/** Offers one Undo for what a bulk link wrote, for what is left of the 30 seconds (by the server's clock); entries undone already are left out. */
 async function offerUndo(done: ProfileBulkState): Promise<void> {
-  if (!done.undo?.length || last.value) return;
-  const ago = done.finishedAt ? Date.now() - Date.parse(done.finishedAt) : 0;
+  if (!done.undo?.length || last.value || undoing.value) return;
+  const ago = done.finishedAgo ?? 0;
   if (ago >= undoWindow) return;
+  const read = Date.now();
   const runs = await Promise.all(done.undo.map((g) => api.run(g.runId).catch(() => undefined)));
   const entries = done.undo.map((g, i) => ({ runId: g.runId, indexes: g.indexes.filter((index) => !runs[i]?.results[index]?.undone) })).filter((g) => g.indexes.length);
   if (!entries.length || last.value) return;
@@ -170,43 +176,57 @@ async function offerUndo(done: ProfileBulkState): Promise<void> {
     { count: number(done.contacts, locale.value), photos: t("inbox.photosN", done.photos ?? 0), profiles: t("profiles.list.profilesN", done.profiles) },
     done.contacts
   );
-  announce(text, () => undoApplied(entries), undoWindow - ago);
+  announce(text, () => undoApplied(entries), undoWindow - ago - (Date.now() - read));
 }
 
 /** Takes back every entry the bulk wrote, then follows the undo (it runs at Google's pace) until it ends. */
 async function undoApplied(entries: NonNullable<ProfileBulkState["undo"]>): Promise<void> {
   const total = entries.reduce((n, g) => n + g.indexes.length, 0);
   undoing.value = { done: 0, total };
+  let before = 0;
   try {
-    await Promise.all(entries.map((g) => api.undo(g.runId, g.indexes)));
-    let still = 0;
-    for (let waited = 0; waited < 8; ) {
-      const runs = await Promise.all(entries.map((g) => api.run(g.runId)));
-      const done = entries.reduce((n, g, i) => n + g.indexes.filter((index) => runs[i].results[index]?.undone).length, 0);
-      waited = done > still ? 0 : waited + 1;
-      still = done;
-      undoing.value = { done, total };
-      if (done >= total) break;
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+    // One Review entry at a time: the server runs one undo per session.
+    for (const g of entries) {
+      await api.undo(g.runId, g.indexes);
+      let still = 0;
+      for (let waited = 0; waited < 8; ) {
+        const run = await api.run(g.runId);
+        const done = g.indexes.filter((index) => run.results[index]?.undone).length;
+        waited = done > still ? 0 : waited + 1;
+        still = done;
+        undoing.value = { done: before + done, total };
+        if (done >= g.indexes.length) break;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+      before += still;
     }
     notify(t("inbox.undone"));
   } catch (e) {
-    notifyError(t("inbox.undoFailed"), e);
+    notifyError(bulkError(e, "inbox.undoFailed"), e);
   }
   undoing.value = undefined;
   emit("changed");
 }
 
+// A request takes so many contacts at most: a bigger group goes in several.
+async function inChunks(ids: string[], send: (chunk: string[]) => Promise<unknown>): Promise<void> {
+  for (let i = 0; i < ids.length; i += bulkLinkMax) await send(ids.slice(i, i + bulkLinkMax));
+}
+
 async function skipAll(): Promise<void> {
   const ids = groups.value.look.map((s) => s.contactId);
   try {
-    await api.skipProfilesInBulk(ids);
+    await inChunks(ids, api.skipProfilesInBulk);
     announce(t("inbox.skipped", { count: number(ids.length, locale.value) }, ids.length), async () => {
-      await api.unskipProfiles(ids);
+      try {
+        await inChunks(ids, api.unskipProfiles);
+      } catch (e) {
+        notifyError(bulkError(e, "profiles.errors.link"), e);
+      }
       emit("changed");
     });
   } catch (e) {
-    notifyError(t("profiles.errors.link"), e);
+    notifyError(bulkError(e, "profiles.errors.link"), e);
   }
   emit("changed");
 }

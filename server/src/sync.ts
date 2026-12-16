@@ -1,3 +1,4 @@
+import { Request, Response } from "express";
 import WebSocket from "ws";
 import { RateLimiter } from "limiter";
 import { Client } from "whatsapp-web.js";
@@ -5,6 +6,7 @@ import { Client } from "whatsapp-web.js";
 import { EventType, PhotoPin, RunOptions, SourceId, SyncOptions } from "../../interfaces/api";
 import { downloadContactPhoto, listContacts, OAuth2Client, updateContactPhoto } from "./gapi";
 import { sendEvent } from "./ws";
+import { hold, isHeld } from "./busy";
 import { deleteFromCache, getFromCache, setInCache } from "./cache";
 import { defaultRunOptions, runSync } from "./syncEngine";
 import { saveRun } from "./runs";
@@ -109,6 +111,20 @@ export function withoutSharedNumbers(contacts: SimpleContact[], shared: string[]
   return contacts.map((c) => ({ ...c, numbers: c.numbers.filter((n) => !skip.has(toE164Digits(n, region) ?? n.replace(/\D/g, ""))) }));
 }
 
+/** GET /init_sync: a sync starts unless Review is writing in bulk or an undo runs (issue #118). */
+export function startSync(req: Request, res: Response): void {
+  if (isHeld(req.sessionID, "bulk") || isHeld(req.sessionID, "undo")) {
+    res.status(409).send({ error: "busy" });
+    return;
+  }
+  // Review's bulk writes wait while this runs: a sync's older snapshot would overwrite them.
+  const release = hold(req.sessionID, "sync");
+  initSync(req.sessionID, req.query as SyncOptions)
+    .catch((e) => console.error("Sync failed:", e))
+    .finally(release);
+  res.send("{}");
+}
+
 export async function initSync(id: string, syncOptions: SyncOptions) {
   const ws: WebSocket = getFromCache(id, "ws");
   const whatsappClient: Client | undefined = getFromCache(id, "whatsapp");
@@ -156,8 +172,6 @@ export async function initSync(id: string, syncOptions: SyncOptions) {
   const cancelled = () => getFromCache(id, "sync_stop") === true || ws.readyState !== WebSocket.OPEN;
   const queue = loadQueue(id);
 
-  // Review's bulk writes wait while this runs: a sync's older snapshot would overwrite them (issue #118).
-  setInCache(id, "sync_running", true);
   try {
     // Phase 1 (issue #82): the pinned profiles first, so their photos are fresh for phase 2.
     await rereads?.readPlanned((reads) => sendEvent(ws, EventType.SyncProgress, { progress: 0, syncCount: 0, phase: "profiles", reads }), cancelled);
@@ -209,7 +223,6 @@ export async function initSync(id: string, syncOptions: SyncOptions) {
     }
     return;
   } finally {
-    setInCache(id, "sync_running", false);
     trackRereads(id, undefined);
   }
 
