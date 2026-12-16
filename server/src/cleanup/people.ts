@@ -12,8 +12,15 @@ import { withGoogleRetry } from "../googleRetry";
 
 export type Person = people_v1.Schema$Person;
 
+/**
+ * Fields a merge doesn't combine: a removed contact's entries are lost to the merged contact.
+ * They are backed up and put back when an undo creates the contact again.
+ */
+export const extraFields = [
+  "nicknames", "events", "relations", "userDefined", "imClients", "externalIds", "sipAddresses", "calendarUrls", "clientData", "genders", "locations", "occupations", "interests", "miscKeywords", "fileAses",
+] as const;
 /** Fields clean-up reads, merges, backs up and restores. */
-export const personFields = "names,emailAddresses,phoneNumbers,photos,organizations,birthdays,addresses,urls,memberships,biographies,metadata";
+export const personFields = `names,emailAddresses,phoneNumbers,photos,organizations,birthdays,addresses,urls,memberships,biographies,metadata,${extraFields.join(",")}`;
 /** Fields a merge or an undo writes with updateContact. */
 export const writableFields = ["names", "emailAddresses", "phoneNumbers", "organizations", "birthdays", "addresses", "urls", "memberships", "biographies"] as const;
 /** What backups taken before notes were read hold (an undo must not clear notes it never saw). */
@@ -68,6 +75,11 @@ function birthdayText(person: Person): string | undefined {
   return `${date.year ? date.year : "-"}-${pad(date.month)}-${pad(date.day)}`;
 }
 
+/** Entries saved on the contact itself in a field the merge doesn't combine. */
+function hasExtraData(person: Person): boolean {
+  return extraFields.some((f) => (person[f] as { metadata?: { source?: { type?: string | null } | null } | null }[] | null | undefined)?.some((e) => !e.metadata?.source?.type || e.metadata.source.type === "CONTACT"));
+}
+
 export function toCleanupContact(person: Person): CleanupContact {
   const updatedAt = person.metadata?.sources?.map((s) => s.updateTime).filter((t): t is string => Boolean(t)).sort().pop();
   return {
@@ -83,6 +95,7 @@ export function toCleanupContact(person: Person): CleanupContact {
     hasPhoto: Boolean(ownPhotoUrl(person)),
     photoUrl: ownPhotoUrl(person),
     updatedAt,
+    hasMoreData: hasExtraData(person) || undefined,
   };
 }
 

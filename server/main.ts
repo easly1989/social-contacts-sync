@@ -50,6 +50,8 @@ app.use(
 );
 
 const secret = process.env.SESSION_SECRET || "secret";
+// The Cleanup preview names every group it will merge: far more than the default 100 kb on a large address book.
+app.use(`${process.env.ROUTE_PREFIX || "/api"}/cleanup/merge_batch`, bodyParser.json({ limit: "5mb" }));
 app.use(bodyParser.json());
 app.use(cookieParser(secret));
 app.use(

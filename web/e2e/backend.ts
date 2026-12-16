@@ -64,9 +64,15 @@ export class FakeBackend {
   cleanupScan: CleanupScan | null = null;
   nextScan?: CleanupScan;
   cleanupActions: CleanupActionSummary[] = [];
+  batchGate?: { after: number; promise: Promise<void> };
+  cleanupUndoRequests = 1;
+  cleanupUndoCalls: Record<string, number> = {};
   mergeRequests: MergeRequest[] = [];
   /** Bodies of the shared-number and country-code actions, by route. */
   cleanupRequests: { route: string; body: any }[] = [];
+  /** Bodies of the batch merges (not the previews), and the groups the next one skips as changed since the scan. */
+  batchRequests: { groups: { groupId: string; keepId: string }[]; actionId?: string }[] = [];
+  batchSkip: string[] = [];
   /** Error code the next merge fails with. */
   mergeError?: string;
   /** Makes clean-up's Google changes (merge, numbers) fail like the server does. */
@@ -275,8 +281,47 @@ export class FakeBackend {
       return route.fulfill({ json: this.cleanupScan });
     }
     if (pathname === "/api/cleanup/ignore") {
-      this.cleanupScan!.duplicates = this.cleanupScan!.duplicates.filter((g) => g.id !== body.groupId);
+      this.cleanupRequests.push({ route: "ignore", body });
+      const ids: string[] = body.groupIds ?? [body.groupId];
+      this.cleanupScan!.duplicates = this.cleanupScan!.duplicates.filter((g) => !ids.includes(g.id));
       return route.fulfill({ json: this.cleanupSummary() });
+    }
+    if (pathname === "/api/cleanup/mark_shared_groups") {
+      this.cleanupRequests.push({ route: "mark_shared_groups", body });
+      const scan = this.cleanupScan!;
+      const groups = scan.duplicates.filter((g) => body.groupIds.includes(g.id));
+      const marked = [...new Set(groups.flatMap((g) => g.contactIds.flatMap((id) => scan.contacts[id].phones.map((p) => p.e164!)).filter((e164, i, all) => all.indexOf(e164) !== i)))];
+      const removed = groups.filter((g) => g.reasons.every((r) => r === "phone")).map((g) => g.id);
+      scan.duplicates = scan.duplicates.filter((g) => !removed.includes(g.id));
+      scan.markedShared = [...new Set([...(scan.markedShared ?? []), ...marked])];
+      scan.sharedNumbers = scan.sharedNumbers.filter((n) => !marked.includes(n.e164));
+      return route.fulfill({ json: { marked, removed, summary: this.cleanupSummary() } });
+    }
+    if (pathname === "/api/cleanup/merge_batch") {
+      // Only names are compared here; the server's rule for lost fields is tested in server/.
+      const scan = this.cleanupScan!;
+      const chosen = scan.duplicates.filter((g) => body.groups.some((x: { groupId: string }) => x.groupId === g.id));
+      if (body.dryRun) {
+        const lost = chosen.map((g) => ({ groupId: g.id, fields: new Set(g.contactIds.map((id) => scan.contacts[id].name?.toLowerCase())).size - 1 })).filter((l) => l.fields > 0);
+        return route.fulfill({ json: { groups: chosen.length, removed: chosen.reduce((n, g) => n + g.contactIds.length - 1, 0), fieldsLost: lost.reduce((n, l) => n + l.fields, 0), lost } });
+      }
+      this.batchRequests.push(body);
+      if (this.cleanupFailure) return route.fulfill(this.cleanupFailure);
+      const skipped = chosen.filter((g) => this.batchSkip.includes(g.id)).map((g) => ({ groupId: g.id, error: "changed_since_scan" }));
+      const merged = chosen.filter((g) => !this.batchSkip.includes(g.id));
+      scan.duplicates = scan.duplicates.filter((g) => !merged.includes(g));
+      // A request with an actionId adds to that entry, as the server does.
+      const earlier = this.cleanupActions.find((x) => x.id === body.actionId);
+      const id = earlier?.id ?? `merge-batch-${this.cleanupActions.length + 1}`;
+      const contacts = merged.reduce((n, g) => n + g.contactIds.length, 0);
+      if (earlier) {
+        earlier.title = String(Number(earlier.title) + merged.length);
+        earlier.contacts += contacts;
+      } else if (merged.length) this.cleanupActions.unshift({ id, kind: "mergeBatch", at: new Date().toISOString(), title: String(merged.length), contacts });
+      const result = { actionId: merged.length || earlier ? id : undefined, merged: merged.length, removed: merged.reduce((n, g) => n + g.contactIds.length - 1, 0), skipped, summary: this.cleanupSummary() };
+      // A test can hold one response back to look at the page while a later chunk is still running.
+      const gate = this.batchGate?.after === this.batchRequests.length ? this.batchGate.promise : undefined;
+      return gate ? gate.then(() => route.fulfill({ json: result })) : route.fulfill({ json: result });
     }
     if (pathname === "/api/cleanup/merge") {
       this.mergeRequests.push(body);
@@ -318,6 +363,9 @@ export class FakeBackend {
     const undo = /^\/api\/cleanup\/actions\/([^/]+)\/undo$/.exec(pathname);
     if (undo) {
       const action = this.cleanupActions.find((a) => a.id === decodeURIComponent(undo[1]));
+      // A test sets `cleanupUndoRequests` to make a batch take several requests, as a big one does.
+      this.cleanupUndoCalls[undo[1]] = (this.cleanupUndoCalls[undo[1]] ?? 0) + 1;
+      if (this.cleanupUndoCalls[undo[1]] < this.cleanupUndoRequests) return route.fulfill({ json: { ok: true, remaining: this.cleanupUndoRequests - this.cleanupUndoCalls[undo[1]] } });
       if (action) action.undone = true;
       return route.fulfill({ json: { ok: true } });
     }
