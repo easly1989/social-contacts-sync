@@ -70,6 +70,7 @@ export function forgetSavedGoogleAuth(): void {
 export async function signOutGoogle(sessionId: string): Promise<void> {
   const client: OAuth2Client | undefined = getFromCache(sessionId, "gauth");
   deleteFromCache(sessionId, "gauth");
+  deleteFromCache(sessionId, "google_no_contacts");
   deleteSecret(googleTokenFile);
   // Best effort: also invalidate the token at Google.
   await client?.revokeCredentials().catch(() => undefined);
