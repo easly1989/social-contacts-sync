@@ -9,6 +9,7 @@ import SourceBadge from "../SourceBadge.vue";
 import SourceMark from "../SourceMark.vue";
 import StatTile from "../StatTile.vue";
 import SyncSettings from "./SyncSettings.vue";
+import SyncSkipped from "./SyncSkipped.vue";
 import TelegramLink from "../TelegramLink.vue";
 import WhatsAppLink from "../WhatsAppLink.vue";
 import { api } from "../../api";
@@ -17,13 +18,14 @@ import { isDesktop } from "../../settings";
 import { loginOf, refreshLogins, signInTo } from "../../loginSearch";
 import { linkedinNoticeSeen, linkedinRereads, linkNetworks, loginNetworks } from "../../profileLinks";
 import { networkInfo } from "../../profileNetworks";
-import { resetRun, run, running, skipNetwork, startRun, stopRun } from "../../runState";
+import { resetRun, run, running, skipNetwork, startError, startRun, stopRun } from "../../runState";
 import { sourceInfo } from "../../sources";
 import { isNetwork, selectedSources, syncPrefs } from "../../syncPrefs";
 import { GoogleStats, LinkedNetworks, PinnedProfiles, RunOptions, SessionStatus, SocialNetwork, SourceId, SourceKey, SyncIssue, SyncProgress } from "../../../../interfaces/api";
 
 // Sync › Run (issue #82, mockups in #76): what a sync does, then its progress.
-const props = defineProps<{ blocked?: boolean }>();
+// `loaded`: the page knows whether Review is writing, so a start from the Dashboard can wait for it.
+const props = defineProps<{ blocked?: boolean; loaded?: boolean }>();
 const emit = defineEmits<{ review: [] }>();
 const route = useRoute();
 const router = useRouter();
@@ -35,15 +37,22 @@ const linked = ref<LinkedNetworks>();
 const pinned = ref<PinnedProfiles>({});
 // Start waits for it: the LinkedIn notice depends on it.
 const pinnedLoaded = isDesktop.value ? api.pinnedProfiles().then((p) => void (pinned.value = p), () => undefined) : Promise.resolve();
+let gone = false;
+onBeforeUnmount(() => {
+  gone = true;
+  startError.value = undefined;
+});
 onMounted(async () => {
   void refreshLogins();
-  status.value = await api.status();
-  stats.value = await api.stats().catch(() => undefined);
-  linked.value = await api.linkedNetworks().catch(() => undefined);
+  [status.value, stats.value, linked.value] = await Promise.all([api.status(), api.stats().catch(() => undefined), api.linkedNetworks().catch(() => undefined)]);
   // "Sync now" on the Dashboard comes here and starts with the saved settings (issue #119).
   if (!route.query.start) return;
   await router.replace({ query: { step: "run" } });
-  if (!run.started && selected.value.length && !props.blocked) void start();
+  if (!props.loaded) await new Promise<void>((resolve) => watch(() => props.loaded, (ready) => ready && resolve(), { immediate: true }));
+  if (gone || running.value || props.blocked || !selected.value.length) return;
+  // The result of an earlier sync stays until it is closed: a new one starts from the options.
+  if (run.started) resetRun();
+  void start();
 });
 
 const options = computed(() => syncPrefs.value.options);
@@ -82,16 +91,25 @@ const estimate = computed(() => {
 
 // The first sync that would read LinkedIn profiles with the login says so once (issue #80).
 const linkedinNotice = ref<HTMLDialogElement>();
+const starting = ref(false);
 async function start(): Promise<void> {
-  await pinnedLoaded;
-  if (isDesktop.value && linkedinRereads.value && !linkedinNoticeSeen.value && selected.value.includes("linkedin") && pinned.value.linkedin) return linkedinNotice.value?.showModal();
-  startRun(selected.value);
+  if (starting.value) return;
+  starting.value = true;
+  try {
+    await pinnedLoaded;
+    // A click and the start from the Dashboard can both get here: one run.
+    if (gone || run.started) return;
+    if (isDesktop.value && linkedinRereads.value && !linkedinNoticeSeen.value && selected.value.includes("linkedin") && pinned.value.linkedin) return linkedinNotice.value?.showModal();
+    startRun(selected.value);
+  } finally {
+    starting.value = false;
+  }
 }
 function answerNotice(keepReading: boolean): void {
   linkedinRereads.value = keepReading;
   linkedinNoticeSeen.value = true;
   linkedinNotice.value?.close();
-  startRun(selected.value);
+  if (!run.started) startRun(selected.value);
 }
 
 // While it runs.
@@ -145,8 +163,10 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
     <section class="rounded-box border border-base-300 bg-base-100 p-6" data-testid="sync-now">
       <div class="flex flex-wrap items-center gap-4">
         <p class="min-w-[14rem] flex-1 text-sm text-base-content/70">{{ $t("syncNow.lead") }}</p>
-        <button type="button" class="btn btn-primary btn-lg max-sm:w-full" :disabled="!selected.length || blocked" data-testid="run-start" @click="start"><RefreshCw class="size-5" />{{ $t("dashboard.syncNow") }}</button>
+        <button type="button" class="btn btn-primary btn-lg max-sm:w-full" :disabled="!selected.length || blocked || starting" data-testid="run-start" @click="start"><RefreshCw class="size-5" />{{ $t("dashboard.syncNow") }}</button>
       </div>
+      <SyncSkipped :status="status" :linked="linked" />
+      <div v-if="startError" role="alert" class="alert alert-error alert-soft mt-3" data-testid="start-error"><CircleAlert class="size-5" /><span>{{ startError }}</span></div>
       <p v-if="blocked" class="mt-3 text-sm text-warning" data-testid="run-blocked">{{ $t("runTab.blocked") }}</p>
       <div class="mt-4 border-t border-base-300 pt-4"><SyncSettings v-if="status" :status="status" :linked="linked" /></div>
     </section>

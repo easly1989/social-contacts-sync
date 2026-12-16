@@ -1,4 +1,4 @@
-import { computed, reactive } from "vue";
+import { computed, reactive, ref } from "vue";
 
 import { api } from "./api";
 import { i18n } from "./i18n";
@@ -42,6 +42,9 @@ export const run = reactive({
   /** Sources left out so far (issue #107). */
   issues: [] as SyncIssue[],
 });
+
+/** The server refused to start a sync (it is busy): said where the sync would start, no run began. */
+export const startError = ref<string>();
 
 export const running = computed(() => run.started && !run.runId && !run.error);
 
@@ -93,9 +96,15 @@ export function startRun(sources: SourceKey[]): void {
     linkedin_rereads: String(linkedinRereads.value),
   });
   // Review is applying contacts or undoing (issue #118): the server holds a sync back, said where the sync would show its progress.
-  void fetch(`/api/init_sync?${params}`, { credentials: "include" }).then((response) => {
-    if (response.status === 409) run.error = i18n.global.t("inbox.busy");
-  });
+  startError.value = undefined;
+  void fetch(`/api/init_sync?${params}`, { credentials: "include" })
+    .then((response) => {
+      if (response.status === 409) {
+        run.started = false;
+        startError.value = i18n.global.t("inbox.busy");
+      } else if (!response.ok) run.error = i18n.global.t("runTab.startFailed");
+    })
+    .catch(() => (run.error = i18n.global.t("runTab.startFailed")));
 }
 
 export async function stopRun(): Promise<void> {
@@ -111,4 +120,5 @@ export async function skipNetwork(network: string): Promise<void> {
 /** Back to the options, for another sync. */
 export function resetRun(): void {
   run.started = false;
+  startError.value = undefined;
 }

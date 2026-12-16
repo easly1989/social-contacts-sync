@@ -68,12 +68,14 @@ onBeforeUnmount(() => window.clearInterval(poll));
 // A finished sync leaves new cards.
 watch(
   () => run.runId,
-  (runId) => {
+  async (runId) => {
     if (!runId) return;
-    void load();
+    const watching = step.value === "run" && !run.cancelled && Boolean(run.counters.queued);
     void loadReviewCount(true);
-    // Watching it end, the person lands on what is left to decide (issue #119).
-    if (step.value !== "run" || run.cancelled || !run.counters.queued) return;
+    // The inbox opens on what this sync queued, so its list is read first (issue #119).
+    await load();
+    // Watching it end, the person lands on what is left to decide.
+    if (!watching || step.value !== "run") return;
     notify(t("dashboard.syncResult", { applied: run.counters.added + run.counters.replaced, queued: run.counters.queued }));
     go("review");
   }
@@ -171,7 +173,7 @@ const menuOpen = ref(false);
       </header>
 
       <SourceOrder v-if="step === 'sources'" />
-      <RunTab v-else-if="step === 'run'" :blocked="blocked" @review="go('review')" />
+      <RunTab v-else-if="step === 'run'" :blocked="blocked" :loaded="Boolean(overview) || loadError" @review="go('review')" />
       <SyncSummary v-else-if="step === 'summary'" :overview="overview" :blocked="blocked" @run="go('run')" />
       <ReviewInbox v-else-if="overview" :overview="overview" @changed="load" />
       <div v-else-if="loadError" class="flex flex-col items-center gap-3 py-12 text-sm text-base-content/70">
@@ -184,7 +186,7 @@ const menuOpen = ref(false);
         <button v-if="index > 0" type="button" class="btn btn-ghost btn-sm max-sm:h-11" @click="back"><ArrowLeft class="size-4" />{{ $t(`wizard.steps.${steps[index - 1]}`) }}</button>
         <span class="flex-1"></span>
         <button v-if="index > 0 && index < steps.length - 1" type="button" class="btn btn-ghost btn-sm max-sm:h-11" data-testid="wizard-skip" @click="next">{{ $t("wizard.skip") }}</button>
-        <button v-if="index < steps.length - 1" type="button" class="btn btn-sm max-sm:h-11" :class="step === 'review' && overview?.suggestions.length ? '' : 'btn-primary'" data-testid="wizard-next" @click="next">
+        <button v-if="index < steps.length - 1" type="button" class="btn btn-sm max-sm:h-11" :class="(step === 'review' && overview?.suggestions.length) || (step === 'run' && !run.started) ? '' : 'btn-primary'" data-testid="wizard-next" @click="next">
           {{ $t(`wizard.steps.${steps[index + 1]}`) }}<ArrowRight class="size-4" />
         </button>
       </footer>

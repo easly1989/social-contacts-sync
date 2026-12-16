@@ -103,15 +103,14 @@ body {
   --tw-prose-bold: var(--color-base-content);
 }
 
-/* A source picked up by its grip (issue #119): ringed, and with a pointer it follows the pointer. */
+/* A source picked up by its grip (issue #119): tinted and lifted, and with a pointer it follows the pointer. */
 [data-slot="sortable-item"][data-moving] {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+  background: color-mix(in oklab, var(--color-primary) 8%, var(--color-base-100));
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
 }
 
 [data-slot="sortable-item"][data-dragging] {
   position: relative;
   z-index: 1;
   translate: var(--drag-x, 0) var(--drag-y, 0);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
 }

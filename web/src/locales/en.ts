@@ -63,6 +63,10 @@ export default {
   },
   syncNow: {
     lead: "It uses these settings. Click one to change it.",
+    leadRunning: "This sync started with these settings.",
+    running: "Syncing {percent}%",
+    position: "Position {n}",
+    skipped: "{name} isn't connected: this sync skips it.",
     allOn: "All on",
     allOff: "All off",
     changeOrder: "Change order",
@@ -146,6 +150,7 @@ export default {
     toRead: "Profiles to read",
     safeNote: "Every photo that changes is kept, so you can undo this sync. Kept photos are never replaced.",
     keepOpen: "You can use the rest of the app meanwhile; keep its window open.",
+    startFailed: "The sync couldn't start. Please try again.",
     startReviewing: "Start reviewing | Review 1 contact | Review {count} contacts",
     again: "New sync",
     phaseProfiles: "Reading pinned profiles",
@@ -177,7 +182,7 @@ export default {
       summary: "Summary",
     },
     leads: {
-      sources: "Every source in one order: the first that has a photo wins. Connect or sign in right here.",
+      sources: "Every source in one order: the first that has a photo wins. Connect or sign in right here. Drag a grip, or press Space then the arrow keys.",
       run: "What is safe is applied; the rest waits in the review.",
       review: "Profiles and photos in one list, by how sure the app is. Apply the safe ones at once, look at the rest.",
       summary: "What this sync did, and what didn't finish with its fix.",

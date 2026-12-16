@@ -8,12 +8,13 @@ import AppShell from "../../components/AppShell.vue";
 import PhotoZoom from "../../components/PhotoZoom.vue";
 import SourceMark from "../../components/SourceMark.vue";
 import SyncSettings from "../../components/sync/SyncSettings.vue";
+import SyncSkipped from "../../components/sync/SyncSkipped.vue";
 import { signInAgainIfNeeded } from "../../signInAgain";
 import { api } from "../../api";
 import { cleanupSummary } from "../../cleanupState";
 import { dateTime, duration, number, relativeTime } from "../../format";
 import { isDesktop } from "../../settings";
-import { running } from "../../runState";
+import { run, running } from "../../runState";
 import { selectedSources } from "../../syncPrefs";
 import { sourceInfo } from "../../sources";
 import { Coverage, GoogleAccount, LinkedNetworks, RunRecord, RunSummary, SessionStatus } from "../../../../interfaces/api";
@@ -179,11 +180,17 @@ const syncNow = () => router.push({ path: "/app/sync", query: running.value ? { 
             </div>
             <div v-else class="mt-3 text-xs text-base-content/60">{{ $t("dashboard.noSyncYet") }}</div>
           </div>
-          <button type="button" class="btn btn-primary btn-lg w-full sm:w-auto" :disabled="!canSync" data-testid="sync-now" @click="syncNow"><RefreshCw class="size-5" />{{ running ? $t("syncRun.running") : $t("dashboard.syncNow") }}</button>
+          <div class="w-full sm:w-auto">
+            <!-- A fixed width, so the percentage doesn't move what sits beside it. -->
+            <button type="button" class="btn btn-primary btn-lg w-full sm:w-56" :disabled="!canSync" data-testid="sync-now" @click="syncNow">
+              <RefreshCw class="size-5" :class="{ 'animate-spin motion-reduce:animate-none': running }" />{{ running ? $t("syncNow.running", { percent: Math.floor(run.progress) }) : $t("dashboard.syncNow") }}
+            </button>
+            <SyncSkipped :status="status" :linked="linked" />
+          </div>
         </div>
         <div v-if="status" class="border-t border-base-300 px-6 py-4">
-          <p class="mb-3 text-sm text-base-content/70">{{ $t("syncNow.lead") }}</p>
-          <SyncSettings :status="status" :linked="linked" />
+          <p class="mb-3 text-sm text-base-content/70">{{ running ? $t("syncNow.leadRunning") : $t("syncNow.lead") }}</p>
+          <SyncSettings :status="status" :linked="linked" :locked="running" />
         </div>
       </section>
 

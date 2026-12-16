@@ -693,6 +693,14 @@ test("Sync opens on the sync; every step can be skipped; old addresses lead to R
   await expect(page.getByRole("heading", { name: "Sync", exact: true })).toBeVisible();
   await expect(step(page, "run")).toHaveAttribute("aria-current", "step");
   await expect(page.getByText("Step 2 of 4").last()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sync photos", exact: true })).toBeVisible();
+  // Sources can't be skipped, only left with Next; the others can.
+  await step(page, "sources").click();
+  await expect(page.getByRole("heading", { name: "Choose where photos come from", exact: true })).toBeVisible();
+  await expect(page.getByText("Step 1 of 4").last()).toBeVisible();
+  await expect(page.getByTestId("wizard-skip")).toHaveCount(0);
+  await page.getByTestId("wizard-next").click();
+  await expect(page).toHaveURL(/step=run$/);
   for (const [name, title] of [
     ["review", "Review what was found"],
     ["summary", "Summary"],

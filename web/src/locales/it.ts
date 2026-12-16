@@ -65,6 +65,10 @@ const it: typeof en = {
   },
   syncNow: {
     lead: "Usa queste impostazioni. Clicca su una per cambiarla.",
+    leadRunning: "Questa sincronizzazione è partita con queste impostazioni.",
+    running: "Sincronizzazione {percent}%",
+    position: "Posizione {n}",
+    skipped: "{name} non è collegato: questa sincronizzazione lo salta.",
     allOn: "Tutte accese",
     allOff: "Tutte spente",
     changeOrder: "Cambia l'ordine",
@@ -148,6 +152,7 @@ const it: typeof en = {
     toRead: "Profili da leggere",
     safeNote: "Ogni foto che cambia viene conservata, così puoi annullare questa sincronizzazione. Le foto mantenute non vengono mai sostituite.",
     keepOpen: "Intanto puoi usare il resto dell'app; tieni aperta la finestra.",
+    startFailed: "Non è stato possibile avviare la sincronizzazione. Riprova.",
     startReviewing: "Inizia a rivedere | Rivedi 1 contatto | Rivedi {count} contatti",
     again: "Nuova sincronizzazione",
     phaseProfiles: "Lettura dei profili fissati",
@@ -179,7 +184,7 @@ const it: typeof en = {
       summary: "Riepilogo",
     },
     leads: {
-      sources: "Tutte le sorgenti in un solo ordine: vince la prima che ha una foto. Collega o accedi direttamente qui.",
+      sources: "Tutte le sorgenti in un solo ordine: vince la prima che ha una foto. Collega o accedi direttamente qui. Trascina una maniglia, oppure premi Spazio e poi le frecce.",
       run: "Quello che è sicuro viene applicato; il resto aspetta nella revisione.",
       review: "Profili e foto in un solo elenco, per sicurezza. Applica subito i sicuri, guarda gli altri.",
       summary: "Cosa ha fatto questa sincronizzazione, e cosa non è terminato con la sua soluzione.",

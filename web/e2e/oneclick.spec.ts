@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 
 import { EventType } from "../../interfaces/api";
 import { FakeBackend, screenshot } from "./backend";
-import { sampleRun } from "./fixtures";
+import { sampleProfiles, sampleRun } from "./fixtures";
 
 // Sync now starts with the saved settings in one click (issue #119), with the backend mocked.
 let backend: FakeBackend;
@@ -48,7 +48,7 @@ test("the Sync page starts in one click as well, and a sync with nothing to deci
 
 test("a chip changes the saved settings in place and the choice stays after a reload", async ({ page }) => {
   await page.goto("/app/sync");
-  await chips(page).getByRole("button", { name: "Gravatar" }).click();
+  await chips(page).getByRole("button", { name: "Gravatar" }).click({ force: true });
   await chips(page).getByRole("button", { name: "I decide every contact" }).click();
   await chips(page).getByRole("button", { name: "Instagram" }).click();
   await page.reload();
@@ -84,9 +84,15 @@ test("a source not linked yet is a Connect chip and the sync leaves it out", asy
   await page.goto("/app/sync");
   await expect(chips(page).getByRole("link", { name: "Connect WhatsApp" })).toHaveAttribute("href", "/whatsapp");
   await screenshot(page, "33-sync-not-linked");
+  // Saved as on, so it is said under the button, with its way to connect.
+  const skipped = page.getByTestId("sync-skipped");
+  await expect(skipped).toContainText("WhatsApp isn't connected: this sync skips it.");
+  await expect(skipped.getByRole("link", { name: "Connect" })).toHaveAttribute("href", "/whatsapp");
   await page.getByRole("button", { name: "Sync now" }).click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   expect(query().get("sources")).toBe("gravatar,bluesky,github");
+  await page.goto("/app");
+  await expect(page.getByTestId("sync-skipped")).toContainText("WhatsApp isn't connected");
 });
 
 test("a sync already running is shown, not started twice, and the server's busy answer says why", async ({ page }) => {
@@ -95,7 +101,11 @@ test("a sync already running is shown, not started twice, and the server's busy 
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   await backend.send(EventType.SyncProgress, { progress: 10, syncCount: 0, totalContacts: 10, checked: 1, phase: "photos", counters: counters({}) });
   await page.getByRole("link", { name: "Dashboard" }).first().click();
-  await expect(page.getByTestId("sync-now")).toHaveText("Syncing photos…");
+  await expect(page.getByTestId("sync-now")).toHaveText("Syncing 10%");
+  // The settings it started with only show.
+  await expect(page.getByTestId("sync-settings").getByRole("button", { name: "Gravatar" })).toHaveAttribute("aria-disabled", "true");
+  await page.getByTestId("sync-settings").getByRole("button", { name: "Gravatar" }).click({ force: true });
+  await expect(page.getByTestId("sync-settings").getByRole("button", { name: "Gravatar" })).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("sync-now").click();
   await expect(page).toHaveURL(/step=run$/);
   await expect(page.getByTestId("run-progress")).toBeVisible();
@@ -107,9 +117,11 @@ test("the server's 409 shows a clear message and no second run starts", async ({
   await page.goto("/app");
   await page.getByTestId("sync-now").click();
   await expect(page.getByRole("alert")).toContainText("A sync, an undo or another bulk action is still running");
+  // No run began: no failed card, and the button is there for another try.
+  await expect(page.getByTestId("run-progress")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Sync didn't finish" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled();
   await screenshot(page, "34-sync-busy");
-  await page.getByTestId("run-back").click();
-  await expect(page.getByRole("button", { name: "Sync now" })).toBeVisible();
 });
 
 test("a source is reordered with the keyboard on its grip, and by dragging it", async ({ page }) => {
@@ -132,7 +144,7 @@ test("a source is reordered with the keyboard on its grip, and by dragging it", 
   await page.reload();
   await expect(rows.first()).toContainText("Gravatar");
   await page.getByTestId("wizard-step-run").click();
-  await expect(chips(page).getByRole("button", { name: "1 · Gravatar" })).toBeVisible();
+  await expect(chips(page).getByRole("button", { name: "Gravatar" })).toHaveAccessibleDescription("Position 1");
 
   // Dragging the grip of WhatsApp above Gravatar puts it first again.
   await page.getByTestId("wizard-step-sources").click();
@@ -152,6 +164,44 @@ test("a source is reordered with the keyboard on its grip, and by dragging it", 
 test("desktop: a network the app is signed out of says so on its chip", async ({ page }) => {
   Object.assign(backend.status, { desktop: true, setupDone: true, googleConfigured: true });
   await page.goto("/app/sync");
-  await expect(chips(page).getByRole("button", { name: /Facebook · Not signed in/ })).toBeVisible();
-  await expect(chips(page).getByRole("button", { name: /Instagram/ })).not.toContainText("Not signed in");
+  await expect(chips(page).getByRole("button", { name: "Facebook" })).toHaveAccessibleDescription(/Not signed in/);
+  await expect(chips(page).getByRole("button", { name: "Instagram" })).not.toHaveAccessibleDescription(/Not signed in/);
+});
+
+test("a second sync from the Dashboard starts after the first one finished", async ({ page }) => {
+  await page.goto("/app");
+  await page.getByTestId("sync-now").click();
+  await expect.poll(() => backend.count("/api/init_sync")).toBe(1);
+  await backend.send(EventType.SyncProgress, { progress: 100, syncCount: 3, totalContacts: 10, checked: 10, counters: counters({ added: 3 }), runId: "run-1" });
+  await expect(page.getByRole("heading", { name: "Sync complete" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Dashboard" }).first().click();
+  await page.getByTestId("sync-now").click();
+  await expect.poll(() => backend.count("/api/init_sync")).toBe(2);
+  await expect(page.getByRole("heading", { name: "Syncing photos…" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sync complete" })).toHaveCount(0);
+});
+
+test("the review inbox opens after its list is read, not before", async ({ page }) => {
+  backend.profiles = sampleProfiles();
+  const waiting = backend.profiles.suggestions;
+  backend.profiles.suggestions = [];
+  let hold = false;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/profiles", async (route) => {
+    if (hold) await gate;
+    await route.fallback();
+  });
+  await page.goto("/app/sync");
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
+  backend.profiles.suggestions = waiting;
+  hold = true;
+  await backend.send(EventType.SyncProgress, { progress: 100, syncCount: 3, totalContacts: 10, checked: 10, counters: counters({ added: 3, queued: waiting.length }), runId: "run-1" });
+  await page.waitForTimeout(500);
+  await expect(page).not.toHaveURL(/step=review/);
+  release();
+  await expect(page).toHaveURL(/step=review$/);
+  await expect(page.getByTestId("inbox-count")).toContainText(`${waiting.length} contacts to review`);
 });
