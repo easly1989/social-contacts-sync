@@ -142,7 +142,7 @@ const it: typeof en = {
     blocked: "Da rivedere sta applicando o annullando dei contatti. Una sincronizzazione può partire quando finisce.",
     options: {
       fillMissing: { title: "Completa le foto mancanti", text: "I contatti senza foto ricevono la prima trovata." },
-      updatePinned: { title: "Sostituisci le foto caricate a mano" },
+      updatePinned: { title: "Aggiorna le foto fissate" },
       lookDifferent: { title: "Cerca foto diverse", text: "Contatti che hanno già una foto: quelle diverse trovate aspettano in Foto." },
       decideAll: { title: "Decido io ogni contatto", text: "Non viene applicato niente: ogni foto trovata aspetta in Da rivedere." },
     },

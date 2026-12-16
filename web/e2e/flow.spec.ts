@@ -60,13 +60,13 @@ test("full flow: WhatsApp QR, Google sign-in, sync options, progress, done", asy
   await expect(page).toHaveURL(/\/app\/sync$/);
   // The sync is the first thing it shows, with the saved settings as chips.
   await expect(page.getByTestId("wizard-step-run")).toHaveAttribute("aria-current", "step");
-  // Options, not modes (issue #82): "Replace hand-uploaded photos" is a chip, "I decide every contact" off; the rest wait under Advanced (issues #107, #119).
+  // Options, not modes (issue #82): "Update pinned photos" is a chip, "I decide every contact" off; the rest wait under Advanced (issues #107, #119).
   const options = page.getByTestId("run-options");
   const chips = page.getByTestId("sync-settings");
-  await expect(chips.getByRole("button", { name: "Replace hand-uploaded photos", pressed: true })).toBeVisible();
+  await expect(chips.getByRole("button", { name: "Update pinned photos", pressed: true })).toBeVisible();
   await expect(chips.getByRole("button", { name: "I decide every contact", pressed: false })).toBeVisible();
   // The options are not in the page twice: the chips are the only place for those two.
-  await expect(options.getByRole("checkbox", { name: /Replace hand-uploaded photos|Update pinned photos/ })).toHaveCount(0);
+  await expect(options.getByRole("checkbox", { name: /Update pinned photos/ })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "What the sync does" })).toHaveCount(0);
   await options.getByTestId("run-advanced").locator("summary").click();
   await expect(options.getByRole("checkbox", { name: /Fill in missing photos/ })).toBeChecked();
@@ -165,7 +165,7 @@ test("I decide every contact applies nothing: the options that apply photos turn
   await page.goto("/app/sync?step=run");
   const options = page.getByTestId("run-options");
   await page.getByTestId("sync-settings").getByRole("button", { name: "I decide every contact" }).click();
-  await expect(page.getByTestId("sync-settings").getByRole("button", { name: "Replace hand-uploaded photos" })).toBeDisabled();
+  await expect(page.getByTestId("sync-settings").getByRole("button", { name: "Update pinned photos" })).toBeDisabled();
   await options.getByTestId("run-advanced").locator("summary").click();
   await expect(options.getByRole("checkbox", { name: /Fill in missing photos/ })).toBeDisabled();
   await expect(options.getByRole("checkbox", { name: /Look for different photos/ })).toBeEnabled();

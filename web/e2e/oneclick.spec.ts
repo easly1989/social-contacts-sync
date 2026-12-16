@@ -235,7 +235,7 @@ test("settings saved before the chips still load, with the options where they mo
     localStorage.setItem("scs.syncSetup", JSON.stringify({ order: ["links", "whatsapp", "gravatar", "telegram"], enabled: ["whatsapp", "links"], options: { fillMissing: false, updatePinned: false, lookDifferent: true, decideAll: false }, readsCap: 50 }))
   );
   await page.goto("/app/sync");
-  await expect(chips(page).getByRole("button", { name: "Replace hand-uploaded photos", pressed: false })).toBeVisible();
+  await expect(chips(page).getByRole("button", { name: "Update pinned photos", pressed: false })).toBeVisible();
   await page.getByTestId("run-advanced").locator("summary").click();
   await expect(page.getByTestId("run-options").getByRole("checkbox", { name: /Fill in missing photos/ })).not.toBeChecked();
   await page.getByRole("button", { name: "Sync now" }).click();

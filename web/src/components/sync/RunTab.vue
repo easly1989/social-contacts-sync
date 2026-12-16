@@ -55,7 +55,7 @@ onMounted(async () => {
 });
 
 const options = computed(() => syncPrefs.value.options);
-// "Replace hand-uploaded photos" and "I decide every contact" are chips (issue #119); the others wait under Advanced (issue #107).
+// "Update pinned photos" and "I decide every contact" are chips (issue #119); the others wait under Advanced (issue #107).
 const advancedKeys: (keyof RunOptions)[] = ["fillMissing", "lookDifferent"];
 // "I decide every contact" applies nothing: the two options that apply photos don't count then.
 const optionDisabled = (key: keyof RunOptions) => options.value.decideAll && (key === "fillMissing" || key === "updatePinned");
@@ -177,9 +177,9 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
             v-for="key in advancedKeys"
             :key="key"
             class="flex cursor-pointer gap-3 rounded-xl border px-4 py-3"
-            :class="[options[key] && !optionDisabled(key) ? 'border-primary bg-primary/5' : 'border-base-300', { 'opacity-60': optionDisabled(key) }]"
+            :class="[options[key] && !optionDisabled(key) ? 'border-base-300 bg-base-content/[0.06]' : 'border-base-300', { 'opacity-60': optionDisabled(key) }]"
           >
-            <input v-model="syncPrefs.options[key]" type="checkbox" class="checkbox checkbox-primary checkbox-sm mt-0.5" :disabled="optionDisabled(key)" />
+            <input v-model="syncPrefs.options[key]" type="checkbox" class="checkbox checkbox-sm mt-0.5" :disabled="optionDisabled(key)" />
             <div class="flex-1">
               <div class="text-sm font-semibold">{{ $t(`runTab.options.${key}.title`) }}</div>
               <div class="mt-0.5 text-sm text-base-content/60">{{ $t(`runTab.options.${key}.text`) }}</div>

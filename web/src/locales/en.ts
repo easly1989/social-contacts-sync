@@ -140,7 +140,7 @@ export default {
     blocked: "Review is applying or undoing contacts. A sync can start when it ends.",
     options: {
       fillMissing: { title: "Fill in missing photos", text: "Contacts without a photo get the first one found." },
-      updatePinned: { title: "Replace hand-uploaded photos" },
+      updatePinned: { title: "Update pinned photos" },
       lookDifferent: { title: "Look for different photos", text: "Contacts that already have a photo: different ones found wait in Photos." },
       decideAll: { title: "I decide every contact", text: "Nothing is applied: every photo found waits in Review." },
     },
