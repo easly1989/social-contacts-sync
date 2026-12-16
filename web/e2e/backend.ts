@@ -207,7 +207,7 @@ export class FakeBackend {
         return route.fulfill({ json: { ok: true } });
       }
       if (pathname === "/api/desktop/whatsapp_unlink") {
-        Object.assign(this.status, { whatsappConnected: false, whatsappSaved: false, whatsappStarting: false });
+        Object.assign(this.status, { whatsappConnected: false, whatsappSaved: false, whatsappStarting: false, whatsappQr: false });
         return route.fulfill({ json: { ok: true } });
       }
       if (pathname === "/api/desktop/info") return route.fulfill({ json: this.desktopInfo });

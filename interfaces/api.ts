@@ -184,6 +184,8 @@ export interface SessionStatus {
   googleConfigured?: boolean;
   /** A WhatsApp session is starting (QR not scanned yet, or reconnecting). */
   whatsappStarting?: boolean;
+  /** WhatsApp has asked for a QR scan and the code is waiting to be shown. */
+  whatsappQr?: boolean;
   /** The desktop app has a saved WhatsApp link to reconnect with. */
   whatsappSaved?: boolean;
   /** Telegram app credentials are set (built in, config.env or environment). */

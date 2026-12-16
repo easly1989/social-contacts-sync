@@ -67,6 +67,8 @@ export function initWhatsApp(id: string, attempt = 0): Client {
   });
 
   client.on("loading_screen", async () => {
+    // Scanned: the code is spent, a page opened now must not show it.
+    deleteFromCache(id, "whatsapp_qr");
     let ws = getFromCache(id, "ws");
     sendEvent(ws, EventType.WhatsAppConnecting);
   });

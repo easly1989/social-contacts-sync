@@ -24,10 +24,12 @@ async function unlink(): Promise<void> {
 // Linking WhatsApp here (the wizard is only for the first run): the QR code
 // shows in place, then the status is watched until WhatsApp reports in.
 const linking = ref(false);
-// A start that waits for a QR code (no saved link: it was deleted after a start that timed out) shows the code here too, not a "Reconnecting" that never ends.
-const needsQr = computed(() => Boolean(status.value?.whatsappStarting && !status.value.whatsappSaved));
+// A start that WhatsApp answers with a QR code (the saved link was deleted after a start that timed out, or the phone dropped it) shows the code here too, not a "Reconnecting" that never ends.
+const needsQr = computed(() => Boolean(isDesktop.value && status.value?.whatsappStarting && status.value.whatsappQr));
 let poll: number | undefined;
+let gone = false;
 function watchWhatsApp(): void {
+  if (gone) return;
   window.clearInterval(poll);
   poll = window.setInterval(async () => {
     status.value = await api.status();
@@ -48,7 +50,10 @@ onMounted(async () => {
   if (status.value.whatsappStarting) watchWhatsApp();
   if (isDesktop.value) logins.value = await api.socialLogins().catch(() => []);
 });
-onUnmounted(() => window.clearInterval(poll));
+onUnmounted(() => {
+  gone = true;
+  window.clearInterval(poll);
+});
 </script>
 
 <template>
