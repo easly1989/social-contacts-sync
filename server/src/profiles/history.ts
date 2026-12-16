@@ -4,7 +4,7 @@ import { recordDecision } from "../runs";
 import { parseProfileLink, shortLink } from "../sources/links";
 import { RunPhotos } from "../syncEngine";
 import { cachedPhoto } from "./photoCache";
-import { loadQueue, saveQueue } from "./queue";
+import { loadQueue, requeueEntry, saveQueue } from "./queue";
 import { loadProfiles, saveProfiles } from "./store";
 
 /*
@@ -63,9 +63,11 @@ export function migrateReviewHistory(sessionId: string): void {
   saveQueue(sessionId, queue);
 }
 
-/** An undone decision's profiles are suggested again. */
+/** An undone decision's profiles are suggested again, and the photos that waited for it wait again. */
 export function reviewUndone(sessionId: string, result: ContactResult): void {
   setInCache(sessionId, "profiles_contacts", undefined);
+  const queue = loadQueue(sessionId);
+  if (requeueEntry(queue, result.contactId, result.at)) saveQueue(sessionId, queue);
   const urls = new Set((result.profiles ?? []).map((p) => p.url));
   if (!urls.size) return;
   const data = loadProfiles(sessionId);

@@ -5,7 +5,7 @@ import os from "os";
 import path from "path";
 
 import { RunRecord } from "../../interfaces/api";
-import { getRun, getRunPhoto, historyUsage, listRuns, recordDecision, saveRun, updateRun } from "./runs";
+import { getRun, getRunPhoto, historyUsage, listRuns, recordDecision, saveRun, saveUndone, updateRun } from "./runs";
 
 function result(id: string, startedAt: string) {
   const run: RunRecord = {
@@ -84,6 +84,23 @@ test("run IDs can't escape the history folder", (t) => {
   withEnv({ SCS_DESKTOP: "1", SCS_DATA_DIR: os.tmpdir() }, t);
   assert.equal(getRun("desktop", "../../etc"), undefined);
   assert.equal(getRunPhoto("desktop", "../x", 0, "photo"), undefined);
+});
+
+test("desktop: an undo that ends after a new decision was recorded keeps that decision (issue #118)", (t) => {
+  withEnv({ SCS_DESKTOP: "1", SCS_DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), "scs-undo-")) }, t);
+  const at = (minute: number) => new Date(Date.UTC(2026, 9, 17, 10, minute));
+  const photo = Buffer.from("new").toString("base64");
+  recordDecision("undo", { contactId: "c/1", outcome: "added", source: "whatsapp" }, { photo }, at(0));
+  const id = listRuns("undo")[0].id;
+  // The undo read the run before the next decision came in.
+  const undoing = getRun("undo", id)!;
+  recordDecision("undo", { contactId: "c/2", outcome: "added", source: "whatsapp" }, { photo }, at(1));
+  undoing.results[0].undone = true;
+  undoing.undone = true;
+  saveUndone(undoing);
+  const saved = getRun("undo", id)!;
+  assert.deepEqual(saved.results.map((r) => [r.contactId, r.undone ?? false]), [["c/1", true], ["c/2", false]]);
+  assert.equal(saved.undone, undefined);
 });
 
 for (const mode of ["web", "desktop"] as const) {

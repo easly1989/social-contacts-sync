@@ -2,7 +2,7 @@ import { test, expect, Page } from "@playwright/test";
 
 import { FakeBackend, screenshot } from "./backend";
 import { sampleProfiles } from "./fixtures";
-import { ProfileSuggestion, SocialPerson } from "../../interfaces/api";
+import { EventType, ProfileSuggestion, SocialPerson } from "../../interfaces/api";
 
 // Sync's review inbox (issues #61, #65, #81, #107, #118), with the backend mocked.
 let backend: FakeBackend;
@@ -165,6 +165,8 @@ test("Apply all safe: the whole queue, with progress, a summary and one Undo (is
   expect(items[0]).toEqual({ contactId: "people/s0", name: "Contact 0", personIds: ["instagram:s0.ig"], photoFrom: "instagram:s0.ig", rejectIds: [] });
   expect(items.some((i: { contactId: string }) => i.contactId === "people/dg")).toBe(false);
   await expect(safe.getByTestId("apply-progress")).toContainText("Linking 0 of 120 contacts…");
+  // The button was replaced by the progress: the keyboard focus follows it, then goes to the Undo.
+  await expect(safe.getByTestId("apply-progress")).toBeFocused();
   await expect(safe.getByTestId("apply-safe")).toHaveCount(0);
 
   backend.finishBulk();
@@ -172,6 +174,7 @@ test("Apply all safe: the whole queue, with progress, a summary and one Undo (is
   await expect(text).toHaveText("Applied 120 contacts: 120 photos, 120 profiles linked.", { timeout: 8000 });
   await expect(page.getByTestId("inbox-count")).toHaveText("1 contact to review");
   await expect(page.getByTestId("group-safe")).toHaveCount(0);
+  await expect(page.getByTestId("undo-last")).toBeFocused();
   await screenshot(page, "75d-inbox-applied", { fullPage: false });
   await page.emulateMedia({ colorScheme: "dark" });
   await screenshot(page, "75d-inbox-applied-dark", { fullPage: false });
@@ -233,6 +236,8 @@ test("To look at, with the keyboard: 1–9 pick a photo, Enter confirms, S skips
   // The first card is the one the keys work on, and shows them.
   await expect(card("Marco Rossi")).toHaveAttribute("data-focused", "true");
   await expect(card("Marco Rossi").locator("kbd").first()).toBeVisible();
+  // The keys work while focus is in the list: a click in it, or Tab, is enough.
+  await look.getByTestId("profile-list").focus();
   await expect(card("Sofia Ferrari").locator("kbd")).toHaveCount(0);
   await expect(card("Marco Rossi").getByRole("radio", { name: "WhatsApp · +39 333 913 9471" })).toBeChecked();
   await page.keyboard.press("2");
@@ -274,16 +279,82 @@ test("To look at: Enter keeps a photo changed outside the app (issue #82)", asyn
   await expect(card).toContainText("no longer follows WhatsApp");
   // Without the source's photo, there is nothing to go back to.
   await expect(card.getByRole("button", { name: /Back to/ })).toHaveCount(0);
+  await page.getByTestId("profile-list").focus();
   await page.keyboard.press("Enter");
   await expect.poll(() => backend.profileRequests.find((r) => r.route === "/keep")?.body).toEqual({ contactId: "people/sf" });
 });
 
-test("a typed shortcut in a field is not a shortcut (issue #118)", async ({ page }) => {
-  backend.profiles!.suggestions = [photoCard("mr", "Marco Rossi", ["whatsapp", "gravatar"])];
+test("a typed shortcut in a field is not a shortcut, and keys outside the list leave the page alone (issue #118)", async ({ page }) => {
+  backend.profiles!.suggestions = [photoCard("mr", "Marco Rossi", ["whatsapp", "gravatar"]), photoCard("sf", "Sofia Ferrari", ["whatsapp", "gravatar"])];
   await page.goto("/app/sync?step=review");
   await page.getByRole("searchbox", { name: "Search by name" }).pressSequentially("s2n");
   await expect(page.getByRole("searchbox", { name: "Search by name" })).toHaveValue("s2n");
+  await page.getByRole("searchbox", { name: "Search by name" }).fill("");
+  const card = page.getByTestId("profile-card").first();
+  await card.getByTestId("card-link").locator("summary").click();
+  await card.getByLabel("Profile link for Marco Rossi").pressSequentially("s2n");
+  await expect(card.getByLabel("Profile link for Marco Rossi")).toHaveValue("s2n");
   expect(backend.profileRequests.filter((r) => ["/skip", "/no-photo", "/link"].includes(r.route))).toEqual([]);
+
+  // Focus on the page, outside the list: arrows scroll, S, N and digits do nothing.
+  await page.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    (window as unknown as { keys: [string, boolean][] }).keys = [];
+    window.addEventListener("keydown", (e) => (window as unknown as { keys: [string, boolean][] }).keys.push([e.key, e.defaultPrevented]));
+  });
+  for (const key of ["ArrowDown", "ArrowUp", "s", "n", "1", "Enter"]) await page.keyboard.press(key);
+  expect(await page.evaluate(() => (window as unknown as { keys: [string, boolean][] }).keys)).toEqual(["ArrowDown", "ArrowUp", "s", "n", "1", "Enter"].map((key) => [key, false]));
+  expect(backend.profileRequests.filter((r) => ["/skip", "/no-photo", "/link"].includes(r.route))).toEqual([]);
+  // In the list, the same keys are taken.
+  await page.getByTestId("profile-list").focus();
+  await page.keyboard.press("ArrowDown");
+  expect((await page.evaluate(() => (window as unknown as { keys: [string, boolean][] }).keys)).at(-1)).toEqual(["ArrowDown", true]);
+});
+
+test("Apply all safe, Skip all and Search wait while a sync runs (issue #118)", async ({ page }) => {
+  backend.profiles!.suggestions = [safeCard("ar", "Anna Rossi", 1), lowCard("dg", "Davide Gallo", 3), nothing("gc", "Giulia Colombo")];
+  await page.goto("/app/sync?step=run");
+  await page.getByRole("button", { name: "Start sync" }).click();
+  await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
+  await backend.send(EventType.SyncProgress, { progress: 10, syncCount: 0, totalContacts: 10, checked: 1, phase: "photos", counters: { added: 0, replaced: 0, kept: 0, alreadyHadPhoto: 0, noMatch: 0, errors: 0 } });
+  await page.getByTestId("wizard-step-review").click();
+  await expect(page.getByTestId("apply-safe")).toBeDisabled();
+  await expect(page.getByTestId("skip-all")).toBeDisabled();
+  await expect(page.getByTestId("search-all")).toBeDisabled();
+  await screenshot(page, "75g-inbox-sync-running", { fullPage: false });
+  await backend.send(EventType.SyncProgress, { progress: 100, syncCount: 0, totalContacts: 10, checked: 10, counters: { added: 0, replaced: 0, kept: 0, alreadyHadPhoto: 0, noMatch: 0, errors: 0 }, runId: "run-9" });
+  await expect(page.getByTestId("apply-safe")).toBeEnabled();
+  await expect(page.getByTestId("skip-all")).toBeEnabled();
+});
+
+test("the Undo is offered again on coming back within 30 seconds, and not once undone or later (issue #118)", async ({ page }) => {
+  backend.profiles!.suggestions = [safeCard("ar", "Anna Rossi", 1), safeCard("bb", "Bruno Bianchi", 2), lowCard("dg", "Davide Gallo", 3)];
+  await page.goto("/app/sync?step=review");
+  await page.getByTestId("apply-safe").click();
+  backend.finishBulk();
+  await expect(page.getByTestId("undo-text")).toHaveText("Applied 2 contacts: 2 photos, 2 profiles linked.", { timeout: 8000 });
+
+  // Leave the step (and the page's own timer with it), then come back.
+  const nav = page.getByRole("navigation", { name: "Main navigation" }).first();
+  await nav.getByRole("link", { name: "History" }).click();
+  await expect(page).toHaveURL(/\/app\/history$/);
+  await nav.getByRole("link", { name: /^Sync/ }).click();
+  await page.getByTestId("wizard-step-review").click();
+  await expect(page.getByTestId("undo-text")).toHaveText("Applied 2 contacts: 2 photos, 2 profiles linked.");
+  await page.getByTestId("undo-last").click();
+  await expect(page.getByTestId("undo-bar")).toHaveCount(0);
+
+  // Undone: not offered again. Older than 30 seconds: not either.
+  await nav.getByRole("link", { name: "History" }).click();
+  await nav.getByRole("link", { name: /^Sync/ }).click();
+  await page.getByTestId("wizard-step-review").click();
+  await expect(page.getByTestId("inbox-count")).toBeVisible();
+  await expect(page.getByTestId("undo-bar")).toHaveCount(0);
+  backend.runs[0].results.forEach((r) => delete r.undone);
+  backend.profiles!.bulk!.finishedAt = new Date(Date.now() - 31_000).toISOString();
+  await page.goto("/app/sync?step=review");
+  await expect(page.getByTestId("inbox-count")).toBeVisible();
+  await expect(page.getByTestId("undo-bar")).toHaveCount(0);
 });
 
 test("No candidates: search the names with the login, 25 at a time; what is found moves to Safe (issues #104, #118)", async ({ page }) => {

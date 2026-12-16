@@ -166,3 +166,17 @@ export function recordDecision(sessionId: string, result: ContactResult, photos:
 export function updateRun(run: RunRecord): void {
   writeRun(run);
 }
+
+/**
+ * Writes which entries an undo took back onto the run as it is on disk now: an undo
+ * works from the run it read when it started, and a decision recorded meanwhile stays (issue #118).
+ */
+export function saveUndone(run: RunRecord): void {
+  const fresh = historyDir() ? getRun("", run.id) : undefined;
+  if (!fresh) return writeRun(run);
+  run.results.forEach((r, i) => {
+    if (r.undone && fresh.results[i]) fresh.results[i].undone = true;
+  });
+  if (run.undone && fresh.results.length === run.results.length) fresh.undone = true;
+  writeRun(fresh);
+}

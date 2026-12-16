@@ -7,7 +7,7 @@ import { setPin } from "../src/contacts/photoPins";
 import { ContactsApi, peopleContactsApi } from "../src/cleanup/people";
 import { migrateReviewHistory, reviewUndone } from "../src/profiles/history";
 import { GoogleStats } from "../../interfaces/api";
-import { getRun, getRunPhoto, listRuns, updateRun } from "../src/runs";
+import { getRun, getRunPhoto, listRuns, saveUndone } from "../src/runs";
 import { googleRateLimiter } from "../src/sync";
 import { skipReads } from "../src/profiles/logins";
 import { undoRun } from "../src/undo";
@@ -86,6 +86,8 @@ export function runsRouter(options: { contactsApi?: (auth: OAuth2Client) => Cont
     const sessionId = req.sessionID;
     const limiter = googleRateLimiter();
     const api = (options.contactsApi ?? peopleContactsApi)(gAuth);
+    // Review's bulk writes wait while an undo runs (issue #118).
+    setInCache(sessionId, "undo_running", (getFromCache(sessionId, "undo_running") ?? 0) + 1);
     undoRun(run, (index) => getRunPhoto(sessionId, run.id, index, "previous"), {
       setPhoto: async (contactId, photo) => void (await api.setPhoto(contactId, photo)),
       deletePhoto: (contactId) => api.deletePhoto(contactId),
@@ -96,13 +98,14 @@ export function runsRouter(options: { contactsApi?: (auth: OAuth2Client) => Cont
     }, {
       indexes,
       beforeWrite: async () => void (await limiter.removeTokens(1)),
-      onUndone: () => updateRun(run),
+      onUndone: () => saveUndone(run),
     })
-      .then(() => updateRun(run))
+      .then(() => saveUndone(run))
       .catch((e) => {
         console.error(`Undoing run ${run.id} failed:`, e);
-        updateRun(run);
-      });
+        saveUndone(run);
+      })
+      .finally(() => setInCache(sessionId, "undo_running", (getFromCache(sessionId, "undo_running") ?? 1) - 1));
     res.status(202).send({ ok: true });
   });
 

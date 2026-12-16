@@ -42,6 +42,11 @@ export interface QueueData {
   dismissed: Record<string, string[]>;
   /** Photos applied from To review before issue #84, with the photo each replaced (in the photo cache): they become Review entries in History once. */
   applied?: { contactId: string; at: string; source: SourceId; matchedBy?: string; previous?: string; link?: string }[];
+  /**
+   * Entries answered by a link or a photo, with the time of that decision and the photos it turned down: undoing the
+   * decision puts the entry back in To review (issue #118). The images stay in the photo cache.
+   */
+  answered?: Record<string, { at: string; entry: StoredEntry; dismissed: string[] }>;
 }
 
 const empty = (): QueueData => ({ entries: {}, dismissed: {} });
@@ -67,6 +72,7 @@ export function loadQueue(sessionId: string, now = Date.now()): QueueData {
     // Facebook photos queued before the fix are blurred: the next sync reads them again.
     else entry.photos = entry.photos.filter((p) => !(p.source === "links" && p.matchedBy && staleFacebook(`https://${p.matchedBy}`, p.version)));
   }
+  for (const [id, { entry }] of Object.entries(data.answered ?? {})) if (now - Date.parse(entry.addedAt) > retentionDays * 86_400_000) delete data.answered![id];
   return data;
 }
 
@@ -117,12 +123,27 @@ export function publicEntry({ name: _name, photos, current: _current, ...entry }
  * The contact leaves To review. Its photos were turned down unless one was
  * used: a sync won't offer them again.
  */
-export function resolveEntry(data: QueueData, contactId: string, used: boolean): StoredEntry | undefined {
+export function resolveEntry(data: QueueData, contactId: string, used: boolean, decidedAt?: string): StoredEntry | undefined {
   const entry = data.entries[contactId];
   if (!entry) return undefined;
   delete data.entries[contactId];
-  if (!used && entry.kind === "photo") data.dismissed[contactId] = [...new Set([...(data.dismissed[contactId] ?? []), ...entry.photos.map((p) => p.hash)])];
+  const turnedDown = !used && entry.kind === "photo" ? entry.photos.map((p) => p.hash).filter((h) => !data.dismissed[contactId]?.includes(h)) : [];
+  if (turnedDown.length) data.dismissed[contactId] = [...(data.dismissed[contactId] ?? []), ...turnedDown];
+  if (decidedAt) (data.answered ??= {})[contactId] = { at: decidedAt, entry, dismissed: turnedDown };
   return entry;
+}
+
+/** The decision made at `decidedAt` was undone: its contact is back in To review, with the photos it had. */
+export function requeueEntry(data: QueueData, contactId: string, decidedAt: string | undefined): boolean {
+  const answered = data.answered?.[contactId];
+  if (!answered || answered.at !== decidedAt) return false;
+  delete data.answered![contactId];
+  // A sync may have sent newer photos meanwhile: those stay.
+  if (!data.entries[contactId]) data.entries[contactId] = answered.entry;
+  const left = (data.dismissed[contactId] ?? []).filter((h) => !answered.dismissed.includes(h));
+  if (left.length) data.dismissed[contactId] = left;
+  else delete data.dismissed[contactId];
+  return true;
 }
 
 /** The look of a contact's photo, read from its address; undefined when it can't be read. */

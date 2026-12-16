@@ -38,10 +38,10 @@
   profiles saved on a contact give it their public picture, with no sign-in.
   Instagram, Facebook and LinkedIn can be turned on too, unofficially. Add a
   link right from a sync report's "No photo found" list, or from Sync.
-- **Sync, step by step.** *Sources*, *Profiles*, *Sync*, *Photos*, *To search*
-  and *Summary*: skip any step but the first.
+- **Sync, step by step.** *Sources*, *Sync*, *Review* and *Summary*: skip any
+  step but the first.
 - **A sync that applies what is safe.** It fills in missing photos and updates
-  the ones that follow a source. Everything else waits in *Photos*: a different
+  the ones that follow a source. Everything else waits in *Review*: a different
   photo for a contact that already has one, or a photo changed outside the app.
   Or decide every contact yourself.
 - **A sync that doesn't give up.** A source that stops working is left out and
@@ -50,17 +50,22 @@
 - **Photos follow their source.** A photo picked from WhatsApp, Gravatar or a
   profile keeps following it, so later syncs bring its new picture. A photo you
   change by hand in Google is never overwritten.
-- **Profiles, Photos and To search.** One card per contact, kept between
-  sessions.
-  - In *Profiles*, tick the social profiles that are really them.
-  - In *Photos*, pick one photo among every source and the profiles you just
-    linked. Only photos sharp enough and different from the current one are
-    offered.
-  - *To search* holds the contacts where nothing was found: search a profile,
-    look up a link, or upload a photo. What a search finds stays on the card,
-    each profile with its photo, and one *Confirm* links it and sets the photo.
-  - Filter by what a card needs, or search by name. Confirm one contact, or
-    select many and confirm them in one go.
+- **One review inbox.** One card per contact, kept between sessions, in three
+  groups.
+  - *Safe*: a profile or photo that matches well (90% or more) and is alone on
+    its network. *Apply all safe* applies the whole group at once, with an
+    *Undo* for 30 seconds (after that it is in History).
+  - *To look at*: several candidates or a low score. Tick the social profiles
+    that are really them, pick one photo among every source and the profiles you
+    just linked (only photos sharp enough and different from the current one are
+    offered), or skip. Keys: 1-9 pick a photo, Enter confirms, S skips. *Skip
+    all* takes the group in one go, and can be undone too.
+  - *No candidates*: search a profile, look up a link, or upload a photo. What a
+    search finds stays on the card, each profile with its photo, and one
+    *Confirm* links it and sets the photo.
+  - *Preferred source for all* (WhatsApp, Telegram or Gravatar) picks that
+    source's photo wherever a contact has one. Search by name, or select many
+    cards and confirm them in one go.
 
   The suggestions come from:
   - your own Instagram and LinkedIn data exports;
@@ -94,10 +99,10 @@
 | Sources, in one order | A sync in progress |
 |---|---|
 | ![Sync sources](docs/images/sync-sources.png) | ![A sync in progress](docs/images/sync-run.png) |
-| **Choose photos** | **Summary, with the fixes** |
-| ![Photos](docs/images/sync-review.png) | ![Summary](docs/images/sync-summary.png) |
-| **To search, with what was found** | **Report and undo** |
-| ![To search](docs/images/sync-search.png) | ![Sync report](docs/images/sync-report.png) |
+| **Review inbox** | **Summary, with the fixes** |
+| ![Review inbox](docs/images/sync-review.png) | ![Summary](docs/images/sync-summary.png) |
+| **No candidates** | **Report and undo** |
+| ![No candidates](docs/images/sync-search.png) | ![Sync report](docs/images/sync-report.png) |
 | **History: syncs and reviews** | **Contacts** |
 | ![History](docs/images/history.png) | ![Contacts](docs/images/contacts.png) |
 | **Edit every field, or keep a photo** | **Updates with progress** |

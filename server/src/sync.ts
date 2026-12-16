@@ -156,6 +156,8 @@ export async function initSync(id: string, syncOptions: SyncOptions) {
   const cancelled = () => getFromCache(id, "sync_stop") === true || ws.readyState !== WebSocket.OPEN;
   const queue = loadQueue(id);
 
+  // Review's bulk writes wait while this runs: a sync's older snapshot would overwrite them (issue #118).
+  setInCache(id, "sync_running", true);
   try {
     // Phase 1 (issue #82): the pinned profiles first, so their photos are fresh for phase 2.
     await rereads?.readPlanned((reads) => sendEvent(ws, EventType.SyncProgress, { progress: 0, syncCount: 0, phase: "profiles", reads }), cancelled);
@@ -207,6 +209,7 @@ export async function initSync(id: string, syncOptions: SyncOptions) {
     }
     return;
   } finally {
+    setInCache(id, "sync_running", false);
     trackRereads(id, undefined);
   }
 

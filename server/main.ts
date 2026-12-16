@@ -1,6 +1,6 @@
 import cors from "cors";
 import express from "express";
-import { Request, Response } from "express";
+import { NextFunction, Request, Response } from "express";
 import expressWs from "express-ws";
 import bodyParser from "body-parser";
 import cookieParser from "cookie-parser";
@@ -50,8 +50,11 @@ app.use(
 );
 
 const secret = process.env.SESSION_SECRET || "secret";
-// Apply all safe (issue #118) sends one item per contact: well past the default 100 kB for a big address book.
-app.use(bodyParser.json({ limit: "2mb" }));
+// Apply all safe and Skip all (issue #118) send one item per contact: well past the default 100 kB for a big address book. Only those routes take more.
+const jsonBody = bodyParser.json();
+const jsonBulkBody = bodyParser.json({ limit: "5mb" });
+const bulkRoutes = ["link_many", "skip_many", "unskip"].map((route) => `${process.env.ROUTE_PREFIX || "/api"}/profiles/${route}`);
+app.use((req: Request, res: Response, next: NextFunction) => (bulkRoutes.includes(req.path) ? jsonBulkBody : jsonBody)(req, res, next));
 app.use(cookieParser(secret));
 app.use(
   session({

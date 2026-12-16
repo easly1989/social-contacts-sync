@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Check, Search, Square } from "lucide-vue-next";
 
@@ -15,7 +15,7 @@ import { LoginSearchState, ProfileBulkState, ProfileSuggestion } from "../../../
 // The contacts of one inbox group, one card each (issues #65, #81): select some, then
 // confirm what each has ticked in one go, in the background at Google's pace.
 // `mode` "search": the group of contacts with nothing found (issue #118).
-// `keys` (issue #118): the keyboard works on one card at a time: 1–9 pick a photo, Enter confirms, S skips, N is "None of these", ↓ and ↑ move.
+// `keys` (issue #118): the keyboard works on one card at a time while focus is in the list (a click in it is enough): 1–9 pick a photo, Enter confirms, S skips, N is "None of these", ↓ and ↑ move.
 const props = defineProps<{ queue: ProfileSuggestion[]; picks: Record<string, ProfilePick>; bulk?: ProfileBulkState; loginSearch?: LoginSearchState; mode?: "search"; keys?: boolean }>();
 const emit = defineEmits<{ "update:pick": [contactId: string, pick: ProfilePick]; changed: [] }>();
 const { t, locale } = useI18n();
@@ -108,8 +108,6 @@ function onKey(event: KeyboardEvent): void {
   else return;
   event.preventDefault();
 }
-onMounted(() => props.keys && document.addEventListener("keydown", onKey));
-onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
 
 async function noneSelected(): Promise<void> {
   try {
@@ -129,7 +127,7 @@ async function noneSelected(): Promise<void> {
 </script>
 
 <template>
-  <div class="space-y-3" data-testid="profile-list">
+  <div class="space-y-3 outline-none" data-testid="profile-list" :tabindex="keys ? -1 : undefined" @keydown="keys && onKey($event)">
     <div class="sticky top-0 z-10 flex flex-wrap items-center gap-3 rounded-box border border-base-300 bg-base-100 px-4 py-2.5 shadow-sm">
       <label class="flex items-center gap-2 text-sm font-medium">
         <input type="checkbox" class="checkbox checkbox-primary checkbox-sm" :checked="allSelected" :disabled="running" @change="selectAll(($event.target as HTMLInputElement).checked)" />{{ $t("profiles.list.selectAll") }}

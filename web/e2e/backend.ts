@@ -446,6 +446,7 @@ export class FakeBackend {
       photos: items.filter((i) => i.photoFrom).length,
       failed: [],
       undo: [{ runId: "review-run", indexes: items.map((_i, n) => n) }],
+      finishedAt: new Date().toISOString(),
     };
   }
 

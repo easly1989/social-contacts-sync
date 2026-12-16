@@ -2,7 +2,7 @@ import crypto from "crypto";
 import express, { Request, Response } from "express";
 import { Client, WAState } from "whatsapp-web.js";
 
-import { Contact, ContactResult, Coverage, LinkedNetworks, LoginSearchResult, LoginSearchState, PinnedProfiles, ProfileBulkState, ProfileLinkRequest, ProfileScanState, ProfileSearchState, ProfileSuggestion, ProfilesOverview, SocialNetwork, SocialPerson, SourceId } from "../../interfaces/api";
+import { bulkLinkMax, Contact, ContactResult, Coverage, LinkedNetworks, LoginSearchResult, LoginSearchState, PinnedProfiles, ProfileBulkState, ProfileLinkRequest, ProfileScanState, ProfileSearchState, ProfileSuggestion, ProfilesOverview, SocialNetwork, SocialPerson, SourceId } from "../../interfaces/api";
 import { getFromCache, setInCache } from "../src/cache";
 import { OAuth2Client } from "../src/gapi";
 import { ContactsApi, peopleContactsApi } from "../src/cleanup/people";
@@ -532,11 +532,12 @@ export function profilesRouter(options: Options = {}): express.Router {
     // Read again: a sync running meanwhile may have sent more contacts to To review.
     const latest = loadQueue(sessionId);
     // Answered: the contact leaves To review, and the photos not used there aren't offered again.
-    const entry = resolveEntry(latest, contactId, photoSet && Boolean(fromQueue));
+    const at = new Date().toISOString();
+    // It is kept (with when), so undoing the decision brings the contact back to To review.
+    const entry = resolveEntry(latest, contactId, photoSet && Boolean(fromQueue), at);
     // "Keep this" on a photo changed outside the app: it no longer follows its source.
     if (entry?.kind === "changed" && !photoSet) setPin(sessionId, contactId, undefined);
     saveQueue(sessionId, latest);
-    const at = new Date().toISOString();
     const name = before.name ?? request.name ?? "";
     const people = photoSet && photoPerson && !persons.includes(photoPerson) ? [...persons, photoPerson] : persons;
     const linked = people.map(
@@ -615,13 +616,17 @@ export function profilesRouter(options: Options = {}): express.Router {
 
   // Several contacts at once (issue #65), in the background at Google's pace.
   const bulkState = (req: Request): ProfileBulkState | undefined => getFromCache(req.sessionID, "profiles_bulk");
+  // A sync or an undo writes the same photos and profiles.json from an older snapshot: a bulk write waits for it (issue #118).
+  const working = (req: Request): boolean => getFromCache(req.sessionID, "sync_running") === true || getFromCache(req.sessionID, "undo_running") > 0;
 
   router.post("/profiles/link_many", (req: Request, res: Response) => {
     if (!jsonOnly(req, res)) return;
     const api = google(req, res);
     if (!api) return;
-    if (bulkState(req)?.running) return res.status(409).send({ error: "busy" });
-    const requests = (Array.isArray(req.body?.items) ? req.body.items : []).map(linkRequest).filter((r: ProfileLinkRequest | undefined): r is ProfileLinkRequest => Boolean(r));
+    if (bulkState(req)?.running || working(req)) return res.status(409).send({ error: "busy" });
+    const items: unknown[] = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (items.length > bulkLinkMax) return res.status(413).send({ error: "too_many", max: bulkLinkMax });
+    const requests = items.map((item) => linkRequest(item as Record<string, unknown>)).filter((r): r is ProfileLinkRequest => Boolean(r));
     if (!requests.length) return res.status(400).send({ error: "invalid_request" });
     const sessionId = req.sessionID;
     const state: ProfileBulkState = { running: true, done: 0, total: requests.length, contacts: 0, profiles: 0, photos: 0, failed: [] };
@@ -657,6 +662,7 @@ export function profilesRouter(options: Options = {}): express.Router {
         await sleep(1000);
       }
       state.running = false;
+      state.finishedAt = new Date().toISOString();
       setInCache(sessionId, "profiles_contacts", undefined);
     })();
     res.send(state);
@@ -741,8 +747,10 @@ export function profilesRouter(options: Options = {}): express.Router {
   for (const [route, skip] of [["skip_many", true], ["unskip", false]] as const) {
     router.post(`/profiles/${route}`, (req: Request, res: Response) => {
       if (!jsonOnly(req, res)) return;
+      if (skip && working(req)) return res.status(409).send({ error: "busy" });
       const ids: string[] = (Array.isArray(req.body?.contactIds) ? req.body.contactIds : []).filter((id: unknown): id is string => typeof id === "string" && /^people\/[\w-]+$/.test(id));
       if (!ids.length) return res.status(400).send({ error: "invalid_request" });
+      if (ids.length > bulkLinkMax) return res.status(413).send({ error: "too_many", max: bulkLinkMax });
       const data = loadProfiles(req.sessionID);
       data.skipped = [...data.skipped.filter((id) => !ids.includes(id)), ...(skip ? ids : [])];
       saveProfiles(req.sessionID, data);

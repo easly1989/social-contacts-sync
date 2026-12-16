@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Check, ChevronDown, ChevronUp, RotateCcw, Search, SkipForward, Square } from "lucide-vue-next";
 
@@ -12,9 +12,10 @@ import { confirmLoginSearch, loginSearchNetworks, signedIn } from "../../loginSe
 import { initialPick, linkRequest, photoCandidates, preferSource, ProfilePick } from "../../profilePick";
 import { networkInfo } from "../../profileNetworks";
 import { groupOf, ReviewGroup, safeScore } from "../../reviewGroups";
+import { running as syncRunning } from "../../runState";
 import { sourceInfo } from "../../sources";
 import { notify, notifyError } from "../../toasts";
-import { ProfileBulkState, ProfilesOverview, ProfileSuggestion, SourceId } from "../../../../interfaces/api";
+import { bulkLinkMax, ProfileBulkState, ProfilesOverview, ProfileSuggestion, SourceId } from "../../../../interfaces/api";
 
 // Sync's review inbox (issue #118): every contact to look at in one list, by how sure the app is.
 // Safe ones are applied in one go, with an Undo; the others get a card, with keys; the rest wait for a search.
@@ -84,7 +85,9 @@ const empty = computed(() => named(groups.value.none));
 
 const bulk = computed<ProfileBulkState | undefined>(() => props.overview.bulk);
 const searching = computed(() => Boolean(props.overview.loginSearch?.running));
-const working = computed(() => Boolean(bulk.value?.running) || searching.value);
+// A sync or an undo writes the same photos from an older snapshot: nothing is applied, skipped or searched in bulk meanwhile.
+const undoing = ref<{ done: number; total: number }>();
+const working = computed(() => Boolean(bulk.value?.running) || searching.value || syncRunning.value || Boolean(undoing.value));
 
 // Safe: a table, three rows until opened, then every row by pages.
 const safeOpen = ref(false);
@@ -109,37 +112,61 @@ function newPhotoOf(s: ProfileSuggestion): string {
 // The last thing done in bulk, which an Undo takes back, for 30 seconds; after that History has it.
 const undoWindow = 30_000;
 const last = ref<{ text: string; undo: () => Promise<void> }>();
-const undoing = ref<{ done: number; total: number }>();
+const undoButton = ref<HTMLButtonElement>();
+const progress = ref<HTMLElement>();
 let expire: number | undefined;
-function announce(text: string, undo: () => Promise<void>): void {
+function announce(text: string, undo: () => Promise<void>, ms = undoWindow): void {
   last.value = { text, undo };
   window.clearTimeout(expire);
-  expire = window.setTimeout(() => (last.value = undefined), undoWindow);
+  expire = window.setTimeout(() => (last.value = undefined), ms);
+  // The button that was pressed is gone by now: keyboard focus goes to the Undo.
+  void nextTick(() => {
+    if (!document.activeElement || document.activeElement === document.body) undoButton.value?.focus();
+  });
 }
 onBeforeUnmount(() => window.clearTimeout(expire));
 
 async function applySafe(): Promise<void> {
+  const safe = groups.value.safe;
   try {
-    await api.linkProfilesInBulk(groups.value.safe.map((s) => linkRequest(s, picks[s.contactId])));
+    await api.linkProfilesInBulk(safe.slice(0, bulkLinkMax).map((s) => linkRequest(s, picks[s.contactId])));
+    if (safe.length > bulkLinkMax) notify(t("inbox.partial", { count: number(bulkLinkMax, locale.value) }));
   } catch (e) {
-    notifyError(t(e instanceof ApiError && e.status === 409 ? "inbox.busy" : "profiles.errors.link"), e);
+    const key = e instanceof ApiError && e.status === 409 ? "inbox.busy" : e instanceof ApiError && e.status === 413 ? "inbox.tooMany" : "profiles.errors.link";
+    notifyError(t(key, { max: number(bulkLinkMax, locale.value) }), e);
   }
   emit("changed");
 }
+// The progress takes the place of the button that started it: keyboard focus goes to it.
 // Whenever a bulk link ends, what it did can be undone, as one step.
 watch(
   () => bulk.value?.running,
-  (running, was) => {
-    const done = bulk.value;
-    if (was !== true || running || !done?.undo?.length) return;
-    const text = t(
-      "inbox.applied",
-      { count: number(done.contacts, locale.value), photos: t("inbox.photosN", done.photos ?? 0), profiles: t("profiles.list.profilesN", done.profiles) },
-      done.contacts
-    );
-    announce(text, () => undoApplied(done.undo!));
+  async (running, was) => {
+    if (running && !was) {
+      await nextTick();
+      progress.value?.focus();
+    }
+    if (was === true && !running && bulk.value) void offerUndo(bulk.value);
   }
 );
+// A bulk that ended less than 30 seconds ago can be undone, also when the page was somewhere else meanwhile.
+onMounted(() => bulk.value && !bulk.value.running && void offerUndo(bulk.value));
+
+/** Offers one Undo for what a bulk link wrote, for what is left of the 30 seconds; entries undone already are left out. */
+async function offerUndo(done: ProfileBulkState): Promise<void> {
+  if (!done.undo?.length || last.value) return;
+  const ago = done.finishedAt ? Date.now() - Date.parse(done.finishedAt) : 0;
+  if (ago >= undoWindow) return;
+  const runs = await Promise.all(done.undo.map((g) => api.run(g.runId).catch(() => undefined)));
+  const entries = done.undo.map((g, i) => ({ runId: g.runId, indexes: g.indexes.filter((index) => !runs[i]?.results[index]?.undone) })).filter((g) => g.indexes.length);
+  if (!entries.length || last.value) return;
+  const text = t(
+    "inbox.applied",
+    { count: number(done.contacts, locale.value), photos: t("inbox.photosN", done.photos ?? 0), profiles: t("profiles.list.profilesN", done.profiles) },
+    done.contacts
+  );
+  announce(text, () => undoApplied(entries), undoWindow - ago);
+}
 
 /** Takes back every entry the bulk wrote, then follows the undo (it runs at Google's pace) until it ends. */
 async function undoApplied(entries: NonNullable<ProfileBulkState["undo"]>): Promise<void> {
@@ -244,7 +271,7 @@ async function stop(): Promise<void> {
           <span class="text-sm text-base-content/60">{{ $t("inbox.hints.safe", { score: Math.round(safeScore * 100) }) }}</span>
           <span class="flex-1"></span>
           <template v-if="bulk?.running">
-            <div class="w-60 max-w-full" data-testid="apply-progress">
+            <div ref="progress" class="w-60 max-w-full outline-none" tabindex="-1" role="status" data-testid="apply-progress">
               <div class="text-xs text-base-content/60">{{ $t("profiles.list.linking", { done: bulk.done, total: bulk.total }) }}</div>
               <progress class="progress progress-primary h-1.5 w-full" :value="bulk.done" :max="bulk.total || 1"></progress>
             </div>
@@ -342,7 +369,7 @@ async function stop(): Promise<void> {
         <span class="text-sm text-base-content/60">{{ $t("inbox.undoLead") }}</span>
       </template>
       <span class="flex-1"></span>
-      <button type="button" class="btn btn-sm" :disabled="Boolean(undoing)" data-testid="undo-last" @click="undoLast"><RotateCcw class="size-4" />{{ $t("inbox.undoLast") }}</button>
+      <button ref="undoButton" type="button" class="btn btn-sm" :disabled="Boolean(undoing)" data-testid="undo-last" @click="undoLast"><RotateCcw class="size-4" />{{ $t("inbox.undoLast") }}</button>
     </div>
   </div>
 </template>
