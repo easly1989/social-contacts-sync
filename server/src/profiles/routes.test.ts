@@ -273,9 +273,14 @@ test("inbox: a bulk apply, a sync and an undo wait for one another (issue #118)"
   await call("POST", "/profiles/scan/start", { network: "instagram", acceptRisk: true });
   const linkMany = async () => (await call("POST", "/profiles/link_many", { items })).status;
 
-  // A bulk apply holds a sync back, and a second bulk apply.
+  await call("POST", "/profiles/link", { contactId: "people/ec", personIds: ["instagram:elena_conti"], usePhoto: true });
+  const [review] = (await call("GET", "/runs")).json;
+  const undoStatus = async () => (await call("POST", `/runs/${review.id}/undo`, {})).status;
+
+  // A bulk apply holds a sync back, and a second bulk apply, and an undo from History.
   assert.equal(await linkMany(), 200);
   assert.equal((await call("GET", "/init_sync?sources=gravatar")).status, 409);
+  assert.equal(await undoStatus(), 409);
   assert.equal(await linkMany(), 409);
   pause.open();
   await until(async () => !(await call("GET", "/profiles")).json.bulk.running);
@@ -293,6 +298,7 @@ test("inbox: a bulk apply, a sync and an undo wait for one another (issue #118)"
   assert.equal((await call("GET", "/init_sync?sources=gravatar")).status, 200);
   await until(async () => started === 2);
   assert.equal(await linkMany(), 409);
+  assert.equal(await undoStatus(), 409, "an undo from History waits for a sync too");
   assert.equal((await call("POST", "/profiles/skip_many", { contactIds: ["people/dg"] })).status, 409);
   // Taking a skip back is not held up.
   assert.equal((await call("POST", "/profiles/unskip", { contactIds: ["people/dg"] })).status, 200);
@@ -303,8 +309,6 @@ test("inbox: a bulk apply, a sync and an undo wait for one another (issue #118)"
   await until(async () => (await linkMany()) !== 409);
 
   // An undo holds back the same, and a second undo.
-  await call("POST", "/profiles/link", { contactId: "people/ec", personIds: ["instagram:elena_conti"], usePhoto: true });
-  const [review] = (await call("GET", "/runs")).json;
   const restoring = gate();
   const setPhoto = google.setPhoto.bind(google);
   google.setPhoto = async (...args: Parameters<typeof setPhoto>) => (await restoring.wait, setPhoto(...args));

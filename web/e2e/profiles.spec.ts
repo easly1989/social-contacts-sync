@@ -367,6 +367,22 @@ test("the Undo is offered by the server's clock, not the page's (issue #118)", a
   await expect(page.getByTestId("undo-text")).toHaveText("Applied 1 contact: 1 photo, 1 profile linked.", { timeout: 8000 });
 });
 
+test("the Undo is not offered on coming back from another step after the 30 seconds went by (issue #118)", async ({ page }) => {
+  backend.profiles!.suggestions = [safeCard("ar", "Anna Rossi", 1), lowCard("dg", "Davide Gallo", 3)];
+  await page.goto("/app/sync?step=review");
+  await page.getByTestId("apply-safe").click();
+  backend.finishBulk();
+  await expect(page.getByTestId("undo-text")).toBeVisible({ timeout: 8000 });
+
+  // Another step of the same page (the overview it holds is not read again), and 40 seconds later back.
+  await page.getByTestId("wizard-step-run").click();
+  await expect(page.getByTestId("run-start")).toBeVisible();
+  backend.profiles!.bulk!.finishedAt = new Date(Date.now() - 40_000).toISOString();
+  await page.getByTestId("wizard-step-review").click();
+  await expect(page.getByTestId("inbox-count")).toBeVisible();
+  await expect(page.getByTestId("undo-bar")).toHaveCount(0);
+});
+
 test("the Undo is offered again on coming back within 30 seconds, and not once undone or later (issue #118)", async ({ page }) => {
   backend.profiles!.suggestions = [safeCard("ar", "Anna Rossi", 1), safeCard("bb", "Bruno Bianchi", 2), lowCard("dg", "Davide Gallo", 3)];
   await page.goto("/app/sync?step=review");

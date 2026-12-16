@@ -82,8 +82,8 @@ export function runsRouter(options: { contactsApi?: (auth: OAuth2Client) => Cont
     if (!gAuth) return res.status(401).send({ error: "not_signed_in" });
     const run = getRun(req.sessionID, String(req.params.id));
     if (!run) return res.status(404).send({ error: "not_found" });
-    // Two undos would each work from the run they read (issue #118).
-    if (isHeld(req.sessionID, "undo")) return res.status(409).send({ error: "busy" });
+    // Two undos would each work from the run they read, and a sync or a bulk apply works from an older snapshot (issue #118).
+    if (isHeld(req.sessionID, "undo") || isHeld(req.sessionID, "sync") || isHeld(req.sessionID, "bulk")) return res.status(409).send({ error: "busy" });
 
     const indexes = Array.isArray(req.body?.indexes) ? req.body.indexes.filter(Number.isInteger) : undefined;
     const sessionId = req.sessionID;

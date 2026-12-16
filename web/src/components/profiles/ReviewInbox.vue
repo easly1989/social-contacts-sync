@@ -159,8 +159,13 @@ watch(
     if (at && at !== before && bulk.value && !bulk.value.running) void offerUndo(bulk.value);
   }
 );
-// A bulk that ended less than 30 seconds ago can be undone, also when the page was somewhere else meanwhile.
-onMounted(() => bulk.value && !bulk.value.running && void offerUndo(bulk.value));
+// A bulk that ended less than 30 seconds ago can be undone, also when the page was somewhere else meanwhile. The list
+// the page holds may be old by now (its "ended ago" was true when it was read): ask again.
+onMounted(async () => {
+  if (!bulk.value || bulk.value.running) return;
+  const fresh = await api.profiles().catch(() => undefined);
+  if (fresh?.bulk && !fresh.bulk.running) void offerUndo(fresh.bulk);
+});
 
 /** Offers one Undo for what a bulk link wrote, for what is left of the 30 seconds (by the server's clock); entries undone already are left out. */
 async function offerUndo(done: ProfileBulkState): Promise<void> {
@@ -185,7 +190,8 @@ async function undoApplied(entries: NonNullable<ProfileBulkState["undo"]>): Prom
   undoing.value = { done: 0, total };
   let before = 0;
   try {
-    // One Review entry at a time: the server runs one undo per session.
+    // One Review entry at a time: the server runs one undo per session. Nothing is held between two entries, so a sync can
+    // start in the gap; the next undo then answers 409 ("busy") and the rest stays in History, which is safe.
     for (const g of entries) {
       await api.undo(g.runId, g.indexes);
       let still = 0;
