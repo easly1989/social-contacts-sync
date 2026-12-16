@@ -73,7 +73,7 @@ function run(toast: Toast): void {
     <div
       v-for="toast in toasts"
       :key="toast.id"
-      class="pointer-events-auto flex items-start gap-3 rounded-box border bg-base-100 p-3 shadow-xl"
+      class="pointer-events-auto flex items-start gap-3 rounded-box border bg-base-100 p-3 shadow-md"
       :class="toast.kind === 'error' ? 'border-error/40' : 'border-base-300'"
       :role="toast.kind === 'error' ? 'alert' : 'status'"
       data-testid="toast"

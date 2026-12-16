@@ -76,7 +76,7 @@ watch(
     await load();
     // Watching it end, the person lands on what is left to decide.
     if (!watching || step.value !== "run") return;
-    notify(t("dashboard.syncResult", { applied: run.counters.added + run.counters.replaced, queued: run.counters.queued }));
+    notify(t("dashboard.syncResult", { applied: run.counters.added + run.counters.replaced, queued: run.counters.queued }), { label: t("profiles.open"), run: () => go("review") });
     go("review");
   }
 );

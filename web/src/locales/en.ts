@@ -32,7 +32,7 @@ export default {
       sources: "Search",
       none: "Nothing to do right now.",
     },
-    syncResult: "{applied} photos applied · {queued} in To review",
+    syncResult: "{applied} photos applied · {queued} in review",
     contactsCount: "No contacts | 1 contact | {count} contacts",
     linkedProfiles: "Linked profiles",
     linkedCount: "{profiles} on {contacts} contacts",
@@ -62,7 +62,7 @@ export default {
     statsError: "Couldn't read your contacts right now.",
   },
   syncNow: {
-    lead: "It uses these settings. Click one to change it.",
+    lead: "Uses these settings",
     leadRunning: "This sync started with these settings.",
     running: "Syncing {percent}%",
     position: "Position {n}",
@@ -137,11 +137,10 @@ export default {
   },
   runTab: {
     optionsTitle: "What the sync does",
-    optionsLead: "What is safe is applied; everything else waits in Review for you.",
     blocked: "Review is applying or undoing contacts. A sync can start when it ends.",
     options: {
       fillMissing: { title: "Fill in missing photos", text: "Contacts without a photo get the first one found." },
-      updatePinned: { title: "Update pinned photos", text: "A photo that follows a source changes when that source's photo changes." },
+      updatePinned: { title: "Replace hand-uploaded photos" },
       lookDifferent: { title: "Look for different photos", text: "Contacts that already have a photo: different ones found wait in Photos." },
       decideAll: { title: "I decide every contact", text: "Nothing is applied: every photo found waits in Review." },
     },

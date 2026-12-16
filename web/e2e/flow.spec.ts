@@ -60,13 +60,16 @@ test("full flow: WhatsApp QR, Google sign-in, sync options, progress, done", asy
   await expect(page).toHaveURL(/\/app\/sync$/);
   // The sync is the first thing it shows, with the saved settings as chips.
   await expect(page.getByTestId("wizard-step-run")).toHaveAttribute("aria-current", "step");
-  // Options, not modes (issue #82): "Fill in missing photos" is a chip, "I decide every contact" off; the rest wait under the options (issue #107).
+  // Options, not modes (issue #82): "Replace hand-uploaded photos" is a chip, "I decide every contact" off; the rest wait under Advanced (issues #107, #119).
   const options = page.getByTestId("run-options");
   const chips = page.getByTestId("sync-settings");
-  await expect(chips.getByRole("button", { name: "Fill in missing photos", pressed: true })).toBeVisible();
+  await expect(chips.getByRole("button", { name: "Replace hand-uploaded photos", pressed: true })).toBeVisible();
   await expect(chips.getByRole("button", { name: "I decide every contact", pressed: false })).toBeVisible();
-  await expect(options.getByRole("checkbox", { name: /Update pinned photos/ })).toBeChecked();
+  // The options are not in the page twice: the chips are the only place for those two.
+  await expect(options.getByRole("checkbox", { name: /Replace hand-uploaded photos|Update pinned photos/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "What the sync does" })).toHaveCount(0);
   await options.getByTestId("run-advanced").locator("summary").click();
+  await expect(options.getByRole("checkbox", { name: /Fill in missing photos/ })).toBeChecked();
   await expect(options.getByRole("checkbox", { name: /Look for different photos/ })).toBeChecked();
   await options.getByRole("checkbox", { name: /Look for different photos/ }).uncheck();
   await expect(page.getByTestId("run-summary")).toContainText("Without a photo");
@@ -122,7 +125,7 @@ test("full flow: WhatsApp QR, Google sign-in, sync options, progress, done", asy
   });
   // Watching it end with photos to decide, the person lands on the review inbox.
   await expect(page).toHaveURL(/step=review$/);
-  await expect(page.getByText("12 photos applied · 3 in To review")).toBeVisible();
+  await expect(page.getByText("12 photos applied · 3 in review")).toBeVisible();
   await page.getByTestId("wizard-step-run").click();
   await expect(page.getByRole("heading", { name: "Sync complete" })).toBeVisible();
   await expect(page.getByTestId("run-progress").getByRole("status")).toHaveText("12 applied, 3 to review, 7 without a photo, 1 errors.");
@@ -162,9 +165,9 @@ test("I decide every contact applies nothing: the options that apply photos turn
   await page.goto("/app/sync?step=run");
   const options = page.getByTestId("run-options");
   await page.getByTestId("sync-settings").getByRole("button", { name: "I decide every contact" }).click();
-  await expect(page.getByTestId("sync-settings").getByRole("button", { name: "Fill in missing photos" })).toBeDisabled();
-  await expect(options.getByRole("checkbox", { name: /Update pinned photos/ })).toBeDisabled();
+  await expect(page.getByTestId("sync-settings").getByRole("button", { name: "Replace hand-uploaded photos" })).toBeDisabled();
   await options.getByTestId("run-advanced").locator("summary").click();
+  await expect(options.getByRole("checkbox", { name: /Fill in missing photos/ })).toBeDisabled();
   await expect(options.getByRole("checkbox", { name: /Look for different photos/ })).toBeEnabled();
   await page.getByRole("button", { name: "Sync now" }).click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();

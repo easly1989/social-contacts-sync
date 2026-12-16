@@ -27,14 +27,15 @@ const change = (apply: () => void) => !props.locked && apply();
 const toggle = (key: SourceKey) => change(() => setEnabled(key, !syncPrefs.value.enabled.includes(key)));
 const setAll = (on: boolean) => change(() => usable.value.forEach((key) => setEnabled(key, on)));
 
-// "I decide every contact" applies nothing, so it leaves the option that applies photos without effect.
-const optionKeys: (keyof RunOptions)[] = ["fillMissing", "decideAll"];
-const optionDisabled = (key: keyof RunOptions) => key === "fillMissing" && syncPrefs.value.options.decideAll;
+// "I decide every contact" applies nothing, so it leaves the option that replaces photos without effect.
+const optionKeys: (keyof RunOptions)[] = ["updatePinned", "decideAll"];
+const optionDisabled = (key: keyof RunOptions) => key === "updatePinned" && syncPrefs.value.options.decideAll;
 const optionPressed = (key: keyof RunOptions) => syncPrefs.value.options[key] && !optionDisabled(key);
 
-const chip = "inline-flex min-h-11 items-center gap-1.5 rounded-full border px-3 text-sm";
-const on = "border-primary bg-primary/10 font-semibold text-primary";
-const off = "border-base-300 text-base-content/70 hover:border-base-content/40";
+// Neutral: a selected chip is a raised surface with the check in the text colour, the same weight as an unselected one so the row never reflows. Only "Sync now" has the accent.
+const chip = "inline-flex min-h-11 items-center gap-1.5 rounded-full border border-base-300 px-3 text-sm font-medium";
+const on = "bg-base-content/[0.06] text-base-content";
+const off = "text-base-content/70 hover:bg-base-content/[0.04]";
 const link = "link link-hover inline-flex min-h-11 items-center text-sm";
 </script>
 

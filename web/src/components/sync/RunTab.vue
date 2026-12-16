@@ -2,11 +2,10 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
-import { ArrowRight, Check, CircleAlert, ImagePlus, Info, ListChecks, Pin, RefreshCw, RotateCcw, Search, ShieldCheck, Square, TriangleAlert } from "lucide-vue-next";
+import { ArrowRight, Check, CircleAlert, ImagePlus, Info, ListChecks, Pin, Play, RotateCcw, Search, ShieldCheck, Square, TriangleAlert } from "lucide-vue-next";
 
 import PhotoZoom from "../PhotoZoom.vue";
 import SourceBadge from "../SourceBadge.vue";
-import SourceMark from "../SourceMark.vue";
 import StatTile from "../StatTile.vue";
 import SyncSettings from "./SyncSettings.vue";
 import SyncSkipped from "./SyncSkipped.vue";
@@ -56,9 +55,8 @@ onMounted(async () => {
 });
 
 const options = computed(() => syncPrefs.value.options);
-// Fill in missing photos and "I decide every contact" are chips (issue #119); the others wait under Advanced (issue #107).
-const optionKeys: (keyof RunOptions)[] = ["updatePinned"];
-const advancedKeys: (keyof RunOptions)[] = ["lookDifferent"];
+// "Replace hand-uploaded photos" and "I decide every contact" are chips (issue #119); the others wait under Advanced (issue #107).
+const advancedKeys: (keyof RunOptions)[] = ["fillMissing", "lookDifferent"];
 // "I decide every contact" applies nothing: the two options that apply photos don't count then.
 const optionDisabled = (key: keyof RunOptions) => options.value.decideAll && (key === "fillMissing" || key === "updatePinned");
 
@@ -163,7 +161,7 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
     <section class="rounded-box border border-base-300 bg-base-100 p-6" data-testid="sync-now">
       <div class="flex flex-wrap items-center gap-4">
         <p class="min-w-[14rem] flex-1 text-sm text-base-content/70">{{ $t("syncNow.lead") }}</p>
-        <button type="button" class="btn btn-primary btn-lg max-sm:w-full" :disabled="!selected.length || blocked || starting" data-testid="run-start" @click="start"><RefreshCw class="size-5" />{{ $t("dashboard.syncNow") }}</button>
+        <button type="button" class="btn btn-primary btn-lg max-sm:w-full" :disabled="!selected.length || blocked || starting" data-testid="run-start" @click="start"><Play class="size-5" />{{ $t("dashboard.syncNow") }}</button>
       </div>
       <SyncSkipped :status="status" :linked="linked" />
       <div v-if="startError" role="alert" class="alert alert-error alert-soft mt-3" data-testid="start-error"><CircleAlert class="size-5" /><span>{{ startError }}</span></div>
@@ -171,24 +169,8 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
       <div class="mt-4 border-t border-base-300 pt-4"><SyncSettings v-if="status" :status="status" :linked="linked" /></div>
     </section>
     <div class="grid gap-5 xl:grid-cols-[1fr_320px]">
-    <section class="rounded-box border border-base-300 bg-base-100 p-6" data-testid="run-options">
-      <h2 class="font-semibold">{{ $t("runTab.optionsTitle") }}</h2>
-      <p class="mt-0.5 text-sm text-base-content/60">{{ $t("runTab.optionsLead") }}</p>
-      <div class="mt-4 space-y-2">
-        <label
-          v-for="key in optionKeys"
-          :key="key"
-          class="flex cursor-pointer gap-3 rounded-xl border px-4 py-3"
-          :class="[options[key] && !optionDisabled(key) ? 'border-primary bg-primary/5' : 'border-base-300', { 'opacity-60': optionDisabled(key) }]"
-        >
-          <input v-model="syncPrefs.options[key]" type="checkbox" class="checkbox checkbox-primary checkbox-sm mt-0.5" :disabled="optionDisabled(key)" />
-          <div class="flex-1">
-            <div class="text-sm font-semibold">{{ $t(`runTab.options.${key}.title`) }}</div>
-            <div class="mt-0.5 text-sm text-base-content/60">{{ $t(`runTab.options.${key}.text`) }}</div>
-          </div>
-        </label>
-      </div>
-      <details class="mt-4" data-testid="run-advanced">
+    <section class="self-start rounded-box border border-base-300 bg-base-100 p-6" data-testid="run-options">
+      <details data-testid="run-advanced">
         <summary class="cursor-pointer text-sm font-medium">{{ $t("runTab.advanced") }}</summary>
         <div class="mt-3 space-y-2">
           <label
@@ -220,10 +202,6 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
           <div class="flex justify-between"><dt class="text-base-content/60">{{ $t("syncSetup.contacts") }}</dt><dd class="font-semibold tabular-nums">{{ stats ? number(stats.totalContacts, locale) : "—" }}</dd></div>
           <div class="flex justify-between"><dt class="text-base-content/60">{{ $t("syncSetup.withoutPhoto") }}</dt><dd class="font-semibold tabular-nums">{{ withoutPhoto !== undefined ? number(withoutPhoto, locale) : "—" }}</dd></div>
           <div v-if="isDesktop" class="flex justify-between"><dt class="text-base-content/60">{{ $t("runTab.toRead") }}</dt><dd class="font-semibold tabular-nums">{{ number(toRead, locale) }}</dd></div>
-          <div class="flex items-center justify-between gap-2">
-            <dt class="text-base-content/60">{{ $t("syncSetup.sources") }}</dt>
-            <dd class="flex flex-wrap justify-end gap-1"><span v-for="s in selected" :key="s" :title="nameOf(s)"><SourceMark :source="s" size="size-6" icon-size="size-3.5" /></span></dd>
-          </div>
           <div class="flex justify-between"><dt class="text-base-content/60">{{ $t("syncSetup.estimate") }}</dt><dd class="font-semibold">{{ estimate ? $t("syncSetup.upTo", { minutes: estimate }) : "—" }}</dd></div>
         </dl>
         <p v-for="network in withoutLogin" :key="network" class="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-xs" data-testid="run-no-login">

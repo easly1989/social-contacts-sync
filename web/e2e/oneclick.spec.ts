@@ -32,7 +32,11 @@ test("Dashboard: one click starts the sync with the saved settings, then lands o
 
   await backend.send(EventType.SyncProgress, { progress: 100, syncCount: 3, totalContacts: 10, checked: 10, counters: counters({ added: 3, queued: 2 }), runId: "run-1" });
   await expect(page).toHaveURL(/step=review$/);
-  await expect(page.getByText("3 photos applied · 2 in To review")).toBeVisible();
+  await expect(page.getByText("3 photos applied · 2 in review")).toBeVisible();
+  // The toast's own action opens the inbox again from anywhere in the wizard.
+  await page.getByTestId("wizard-step-run").click();
+  await page.getByTestId("toast").getByRole("button", { name: "Open" }).click();
+  await expect(page).toHaveURL(/step=review$/);
 });
 
 test("the Sync page starts in one click as well, and a sync with nothing to decide stays on its result", async ({ page }) => {
@@ -102,6 +106,9 @@ test("a sync already running is shown, not started twice, and the server's busy 
   await backend.send(EventType.SyncProgress, { progress: 10, syncCount: 0, totalContacts: 10, checked: 1, phase: "photos", counters: counters({}) });
   await page.getByRole("link", { name: "Dashboard" }).first().click();
   await expect(page.getByTestId("sync-now")).toHaveText("Syncing 10%");
+  // The accent is for starting one: while it runs the button is neutral.
+  await expect(page.getByTestId("sync-now")).not.toHaveClass(/btn-primary/);
+  await expect(page.getByTestId("sync-now")).toHaveAttribute("aria-busy", "true");
   // The settings it started with only show.
   await expect(page.getByTestId("sync-settings").getByRole("button", { name: "Gravatar" })).toHaveAttribute("aria-disabled", "true");
   await page.getByTestId("sync-settings").getByRole("button", { name: "Gravatar" }).click({ force: true });
@@ -204,4 +211,34 @@ test("the review inbox opens after its list is read, not before", async ({ page 
   release();
   await expect(page).toHaveURL(/step=review$/);
   await expect(page.getByTestId("inbox-count")).toContainText(`${waiting.length} contacts to review`);
+});
+
+test("a selected chip is neutral and weighs the same as an unselected one", async ({ page }) => {
+  await page.goto("/app/sync");
+  const on = chips(page).getByRole("button", { name: "WhatsApp" });
+  await chips(page).getByRole("button", { name: "Gravatar" }).click();
+  const off = chips(page).getByRole("button", { name: "Gravatar" });
+  await expect(on).toHaveAttribute("aria-pressed", "true");
+  await expect(off).toHaveAttribute("aria-pressed", "false");
+  const style = (chip: typeof on) => chip.evaluate((el) => ({ weight: getComputedStyle(el).fontWeight, border: getComputedStyle(el).borderTopColor, fill: getComputedStyle(el).backgroundColor }));
+  const [a, b] = [await style(on), await style(off)];
+  expect(a.weight).toBe("500");
+  expect(b.weight).toBe("500");
+  // The same hairline; only the surface says which is on. Sync now keeps the accent.
+  expect(a.border).toBe(b.border);
+  expect(a.fill).not.toBe(b.fill);
+  await expect(page.getByTestId("run-start")).toHaveClass(/btn-primary/);
+});
+
+test("settings saved before the chips still load, with the options where they moved", async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("scs.syncSetup", JSON.stringify({ order: ["links", "whatsapp", "gravatar", "telegram"], enabled: ["whatsapp", "links"], options: { fillMissing: false, updatePinned: false, lookDifferent: true, decideAll: false }, readsCap: 50 }))
+  );
+  await page.goto("/app/sync");
+  await expect(chips(page).getByRole("button", { name: "Replace hand-uploaded photos", pressed: false })).toBeVisible();
+  await page.getByTestId("run-advanced").locator("summary").click();
+  await expect(page.getByTestId("run-options").getByRole("checkbox", { name: /Fill in missing photos/ })).not.toBeChecked();
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
+  expect([query().get("fill_missing"), query().get("update_pinned")]).toEqual(["false", "false"]);
 });

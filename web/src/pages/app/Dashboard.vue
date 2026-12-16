@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
-import { ArrowRight, CircleAlert, ImagePlus, ListChecks, RefreshCw, Search, Sparkles, UserSearch } from "lucide-vue-next";
+import { ArrowRight, CircleAlert, ImagePlus, ListChecks, LoaderCircle, Play, RefreshCw, Search, Sparkles, UserSearch } from "lucide-vue-next";
 
 import AppShell from "../../components/AppShell.vue";
 import PhotoZoom from "../../components/PhotoZoom.vue";
@@ -182,8 +182,9 @@ const syncNow = () => router.push({ path: "/app/sync", query: running.value ? { 
           </div>
           <div class="w-full sm:w-auto">
             <!-- A fixed width, so the percentage doesn't move what sits beside it. -->
-            <button type="button" class="btn btn-primary btn-lg w-full sm:w-56" :disabled="!canSync" data-testid="sync-now" @click="syncNow">
-              <RefreshCw class="size-5" :class="{ 'animate-spin motion-reduce:animate-none': running }" />{{ running ? $t("syncNow.running", { percent: Math.floor(run.progress) }) : $t("dashboard.syncNow") }}
+            <!-- While it runs the button is neutral: the accent is for starting one. It still opens the progress. -->
+            <button type="button" class="btn btn-lg w-full sm:w-56" :class="running ? 'text-base-content' : 'btn-primary'" :disabled="!canSync" :aria-busy="running" data-testid="sync-now" @click="syncNow">
+              <LoaderCircle v-if="running" class="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /><Play v-else class="size-5" aria-hidden="true" />{{ running ? $t("syncNow.running", { percent: Math.floor(run.progress) }) : $t("dashboard.syncNow") }}
             </button>
             <SyncSkipped :status="status" :linked="linked" />
           </div>

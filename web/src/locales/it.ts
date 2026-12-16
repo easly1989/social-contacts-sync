@@ -34,7 +34,7 @@ const it: typeof en = {
       sources: "Cerca",
       none: "Niente da fare per ora.",
     },
-    syncResult: "{applied} foto applicate · {queued} in Da rivedere",
+    syncResult: "{applied} foto applicate · {queued} da rivedere",
     contactsCount: "Nessun contatto | 1 contatto | {count} contatti",
     linkedProfiles: "Profili collegati",
     linkedCount: "{profiles} su {contacts} contatti",
@@ -64,7 +64,7 @@ const it: typeof en = {
     statsError: "Al momento non riesco a leggere i tuoi contatti.",
   },
   syncNow: {
-    lead: "Usa queste impostazioni. Clicca su una per cambiarla.",
+    lead: "Usa queste impostazioni",
     leadRunning: "Questa sincronizzazione è partita con queste impostazioni.",
     running: "Sincronizzazione {percent}%",
     position: "Posizione {n}",
@@ -139,11 +139,10 @@ const it: typeof en = {
   },
   runTab: {
     optionsTitle: "Cosa fa la sincronizzazione",
-    optionsLead: "Quello che è sicuro viene applicato; il resto ti aspetta in Da rivedere.",
     blocked: "Da rivedere sta applicando o annullando dei contatti. Una sincronizzazione può partire quando finisce.",
     options: {
       fillMissing: { title: "Completa le foto mancanti", text: "I contatti senza foto ricevono la prima trovata." },
-      updatePinned: { title: "Aggiorna le foto fissate", text: "Una foto che segue una sorgente cambia quando cambia la foto di quella sorgente." },
+      updatePinned: { title: "Sostituisci le foto caricate a mano" },
       lookDifferent: { title: "Cerca foto diverse", text: "Contatti che hanno già una foto: quelle diverse trovate aspettano in Foto." },
       decideAll: { title: "Decido io ogni contatto", text: "Non viene applicato niente: ogni foto trovata aspetta in Da rivedere." },
     },
