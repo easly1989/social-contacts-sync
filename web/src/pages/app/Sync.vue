@@ -33,7 +33,7 @@ const legacy: Record<string, Step> = { profiles: "review", photos: "review", sea
 const step = computed<Step>(() => {
   const asked = String(route.query.step ?? route.query.tab);
   const known = (steps as readonly string[]).includes(asked) ? (asked as Step) : legacy[asked];
-  return known ?? (running.value ? "run" : "sources");
+  return known ?? "run";
 });
 const index = computed(() => steps.indexOf(step.value));
 const go = (key: Step) => router.replace({ query: { step: key } });
@@ -64,14 +64,25 @@ const busy = computed(
   () => running.value || overview.value?.search.running || overview.value?.bulk?.running || overview.value?.loginSearch?.running || overview.value?.scans?.some((s) => s.running)
 );
 onMounted(() => (poll = window.setInterval(() => busy.value && (step.value !== "run" || overview.value?.bulk?.running) && void load(), 2500)));
-onBeforeUnmount(() => window.clearInterval(poll));
+let leftPage = false;
+onBeforeUnmount(() => {
+  window.clearInterval(poll);
+  leftPage = true;
+});
 // A finished sync leaves new cards.
 watch(
   () => run.runId,
-  (runId) => {
+  async (runId) => {
     if (!runId) return;
-    void load();
+    const watching = step.value === "run" && !run.cancelled && Boolean(run.counters.queued);
     void loadReviewCount(true);
+    // The inbox opens on what this sync queued, so its list is read first (issue #119).
+    await load();
+    // Watching it end, the person lands on what is left to decide.
+    // Not after the person left the page while the list was read.
+    if (leftPage || !watching || step.value !== "run") return;
+    notify(t("dashboard.syncResult", { applied: run.counters.added + run.counters.replaced, queued: run.counters.queued }), { label: t("profiles.open"), run: () => go("review") });
+    go("review");
   }
 );
 
@@ -167,7 +178,7 @@ const menuOpen = ref(false);
       </header>
 
       <SourceOrder v-if="step === 'sources'" />
-      <RunTab v-else-if="step === 'run'" :blocked="blocked" @review="go('review')" @sources="go('sources')" />
+      <RunTab v-else-if="step === 'run'" :blocked="blocked" :loaded="Boolean(overview) || loadError" @review="go('review')" />
       <SyncSummary v-else-if="step === 'summary'" :overview="overview" :blocked="blocked" @run="go('run')" />
       <ReviewInbox v-else-if="overview" :overview="overview" @changed="load" />
       <div v-else-if="loadError" class="flex flex-col items-center gap-3 py-12 text-sm text-base-content/70">
@@ -180,7 +191,7 @@ const menuOpen = ref(false);
         <button v-if="index > 0" type="button" class="btn btn-ghost btn-sm max-sm:h-11" @click="back"><ArrowLeft class="size-4" />{{ $t(`wizard.steps.${steps[index - 1]}`) }}</button>
         <span class="flex-1"></span>
         <button v-if="index > 0 && index < steps.length - 1" type="button" class="btn btn-ghost btn-sm max-sm:h-11" data-testid="wizard-skip" @click="next">{{ $t("wizard.skip") }}</button>
-        <button v-if="index < steps.length - 1" type="button" class="btn btn-sm max-sm:h-11" :class="step === 'review' && overview?.suggestions.length ? '' : 'btn-primary'" data-testid="wizard-next" @click="next">
+        <button v-if="index < steps.length - 1" type="button" class="btn btn-sm max-sm:h-11" :class="(step === 'review' && overview?.suggestions.length) || (step === 'run' && !run.started) ? '' : 'btn-primary'" data-testid="wizard-next" @click="next">
           {{ $t(`wizard.steps.${steps[index + 1]}`) }}<ArrowRight class="size-4" />
         </button>
       </footer>

@@ -58,22 +58,24 @@ test("full flow: WhatsApp QR, Google sign-in, sync options, progress, done", asy
   // Google's callback returns to /options, which is now the app's sync page.
   await page.getByRole("button", { name: "Sign in with Google" }).click();
   await expect(page).toHaveURL(/\/app\/sync$/);
-  // The first step is Sources; Next leads to the sync.
-  await expect(page.getByTestId("wizard-step-sources")).toHaveAttribute("aria-current", "step");
-  await page.getByTestId("wizard-next").click();
+  // The sync is the first thing it shows, with the saved settings as chips.
   await expect(page.getByTestId("wizard-step-run")).toHaveAttribute("aria-current", "step");
-  // Options, not modes (issue #82): three on, "I decide every contact" off; the last two wait under Advanced (issue #107).
+  // Options, not modes (issue #82): "Update pinned photos" is a chip, "I decide every contact" off; the rest wait under Advanced (issues #107, #119).
   const options = page.getByTestId("run-options");
+  const chips = page.getByTestId("sync-settings");
+  await expect(chips.getByRole("button", { name: "Update pinned photos", pressed: true })).toBeVisible();
+  await expect(chips.getByRole("button", { name: "I decide every contact", pressed: false })).toBeVisible();
+  // The options are not in the page twice: the chips are the only place for those two.
+  await expect(options.getByRole("checkbox", { name: /Update pinned photos/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "What the sync does" })).toHaveCount(0);
   await options.getByTestId("run-advanced").locator("summary").click();
   await expect(options.getByRole("checkbox", { name: /Fill in missing photos/ })).toBeChecked();
-  await expect(options.getByRole("checkbox", { name: /Update pinned photos/ })).toBeChecked();
   await expect(options.getByRole("checkbox", { name: /Look for different photos/ })).toBeChecked();
-  await expect(options.getByRole("checkbox", { name: /I decide every contact/ })).not.toBeChecked();
   await options.getByRole("checkbox", { name: /Look for different photos/ }).uncheck();
   await expect(page.getByTestId("run-summary")).toContainText("Without a photo");
   await screenshot(page, "04-sync-setup");
 
-  await page.getByRole("button", { name: "Start sync" }).click();
+  await page.getByRole("button", { name: "Sync now" }).click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   const query = new URL(backend.requested("/api/init_sync")!.url()).searchParams;
   expect(Object.fromEntries(["fill_missing", "update_pinned", "look_different", "decide_all"].map((k) => [k, query.get(k)]))).toEqual({
@@ -121,8 +123,12 @@ test("full flow: WhatsApp QR, Google sign-in, sync options, progress, done", asy
     counters: counters({ added: 11, replaced: 1, queued: 3, noMatch: 7, errors: 1 }),
     runId: "run-1",
   });
+  // Watching it end with photos to decide, the person lands on the review inbox.
+  await expect(page).toHaveURL(/step=review$/);
+  await expect(page.getByText("12 photos applied · 3 in review")).toBeVisible();
+  await page.getByTestId("wizard-step-run").click();
   await expect(page.getByRole("heading", { name: "Sync complete" })).toBeVisible();
-  await expect(page.getByRole("status")).toHaveText("12 applied, 3 to review, 7 without a photo, 1 errors.");
+  await expect(page.getByTestId("run-progress").getByRole("status")).toHaveText("12 applied, 3 to review, 7 without a photo, 1 errors.");
   await expect(page.getByRole("link", { name: "Open the report" })).toHaveAttribute("href", "/app/history/run-1");
   await screenshot(page, "06-sync-complete");
 
@@ -131,7 +137,7 @@ test("full flow: WhatsApp QR, Google sign-in, sync options, progress, done", asy
   await expect(page).toHaveURL(/step=review$/);
   await page.getByTestId("wizard-step-run").click();
   await page.getByRole("button", { name: "New sync" }).click();
-  await expect(page.getByRole("button", { name: "Start sync" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeVisible();
 });
 
 test("desktop: a sync with no news for a minute offers to restart the server", async ({ page }) => {
@@ -150,7 +156,7 @@ test("desktop: a sync with no news for a minute offers to restart the server", a
 
 const startSync = async (page: Page) => {
   await page.goto("/app/sync?step=run");
-  await page.getByRole("button", { name: "Start sync" }).click();
+  await page.getByRole("button", { name: "Sync now" }).click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
 };
 
@@ -158,12 +164,12 @@ test("I decide every contact applies nothing: the options that apply photos turn
   Object.assign(backend.status, { whatsappConnected: true, googleConnected: true });
   await page.goto("/app/sync?step=run");
   const options = page.getByTestId("run-options");
+  await page.getByTestId("sync-settings").getByRole("button", { name: "I decide every contact" }).click();
+  await expect(page.getByTestId("sync-settings").getByRole("button", { name: "Update pinned photos" })).toBeDisabled();
   await options.getByTestId("run-advanced").locator("summary").click();
-  await options.getByRole("checkbox", { name: /I decide every contact/ }).check();
   await expect(options.getByRole("checkbox", { name: /Fill in missing photos/ })).toBeDisabled();
-  await expect(options.getByRole("checkbox", { name: /Update pinned photos/ })).toBeDisabled();
   await expect(options.getByRole("checkbox", { name: /Look for different photos/ })).toBeEnabled();
-  await page.getByRole("button", { name: "Start sync" }).click();
+  await page.getByRole("button", { name: "Sync now" }).click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   expect(new URL(backend.requested("/api/init_sync")!.url()).searchParams.get("decide_all")).toBe("true");
 });
@@ -212,7 +218,7 @@ test("sync errors are shown to the user", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
   await screenshot(page, "05d-sync-failed");
   await alert.getByRole("button", { name: "Back to the start" }).click();
-  await expect(page.getByRole("button", { name: "Start sync" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeVisible();
 });
 
 test("a source that stops working is left out: the sync goes on, says so, and Summary runs it again on its own (issue #107)", async ({ page }) => {
@@ -280,7 +286,7 @@ test.describe("route guards", () => {
     await expect(page).toHaveURL(/\/app\/sync\?step=run$/);
     await page.goto("/app/sync/run?mode=review");
     await expect(page).toHaveURL(/\/app\/sync\?step=run$/);
-    await expect(page.getByRole("button", { name: "Start sync" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sync now" })).toBeVisible();
   });
 
   test("when payments are enforced, unpaid sessions see the contribute page", async ({ page }) => {

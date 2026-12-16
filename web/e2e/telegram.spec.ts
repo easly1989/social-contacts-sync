@@ -63,14 +63,14 @@ test("once connected, Telegram is a sync source and can be signed out in Setting
   Object.assign(backend.telegram, { connected: true, phone: "+393400000000" });
   Object.assign(backend.status, { telegramConnected: true, whatsappConnected: true });
   await page.goto("/app");
-  await expect(page.getByText("Telegram").locator("..").locator("..")).toContainText("Connected");
+  await expect(page.getByTestId("dashboard-sources").getByRole("listitem").filter({ hasText: "Telegram" })).toContainText("Connected");
 
   await page.goto("/app/sync?step=sources");
   await expect(page.getByTestId("state-telegram")).toHaveText("Connected");
   await expect(page.getByRole("checkbox", { name: "Use Telegram" })).toBeEnabled();
   await page.getByRole("checkbox", { name: "Use Telegram" }).check();
   await page.getByTestId("wizard-step-run").click();
-  await page.getByRole("button", { name: "Start sync" }).click();
+  await page.getByRole("button", { name: "Sync now" }).click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   expect(new URL(backend.requested("/api/init_sync")!.url()).searchParams.get("sources")).toBe("whatsapp,gravatar,instagram,linkedin,facebook,bluesky,github,telegram");
 

@@ -2,24 +2,29 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
-import { ArrowRight, CircleAlert, ImagePlus, ListChecks, RefreshCw, Search, Sparkles, UserSearch } from "lucide-vue-next";
+import { ArrowRight, CircleAlert, ImagePlus, ListChecks, LoaderCircle, Play, RefreshCw, Search, Sparkles, UserSearch } from "lucide-vue-next";
 
 import AppShell from "../../components/AppShell.vue";
 import PhotoZoom from "../../components/PhotoZoom.vue";
 import SourceMark from "../../components/SourceMark.vue";
+import SyncSettings from "../../components/sync/SyncSettings.vue";
+import SyncSkipped from "../../components/sync/SyncSkipped.vue";
 import { signInAgainIfNeeded } from "../../signInAgain";
 import { api } from "../../api";
 import { cleanupSummary } from "../../cleanupState";
 import { dateTime, duration, number, relativeTime } from "../../format";
 import { isDesktop } from "../../settings";
+import { run, running } from "../../runState";
+import { selectedSources } from "../../syncPrefs";
 import { sourceInfo } from "../../sources";
-import { Coverage, GoogleAccount, RunRecord, RunSummary, SessionStatus } from "../../../../interfaces/api";
+import { Coverage, GoogleAccount, LinkedNetworks, RunRecord, RunSummary, SessionStatus } from "../../../../interfaces/api";
 
 // Mockup 2 in issue #8, reshaped by issue #85: what to do now.
 const router = useRouter();
 const { locale, t } = useI18n();
 const status = ref<SessionStatus>();
 const account = ref<GoogleAccount>();
+const linked = ref<LinkedNetworks>();
 const coverage = ref<Coverage>();
 const coverageError = ref(false);
 const runs = ref<RunSummary[]>([]);
@@ -59,7 +64,7 @@ const steps = computed(() => {
   const c = coverage.value;
   if (!c) return [];
   return [
-    { key: "ready", count: c.ready, icon: ImagePlus, tone: "bg-accent/15 text-accent", detail: readyFrom.value, to: "/app/sync?step=run", action: t("dashboard.syncNow"), primary: true },
+    { key: "ready", count: c.ready, icon: ImagePlus, tone: "bg-accent/15 text-accent", detail: readyFrom.value, to: "", action: "" },
     {
       key: "toReview",
       count: c.toReview,
@@ -99,9 +104,10 @@ function activityText(run: RunSummary): string {
 async function load(refresh = false): Promise<void> {
   loading.value = true;
   coverageError.value = false;
-  const [s, a, r] = await Promise.all([api.status(), api.account().catch(() => undefined), api.runs().catch(() => [])]);
+  const [s, a, r, l] = await Promise.all([api.status(), api.account().catch(() => undefined), api.runs().catch(() => []), api.linkedNetworks().catch(() => undefined)]);
   status.value = s;
   account.value = a;
+  linked.value = l;
   runs.value = r;
   lastRun.value = lastSync.value ? await api.run(lastSync.value.id).catch(() => undefined) : undefined;
   try {
@@ -114,6 +120,11 @@ async function load(refresh = false): Promise<void> {
 }
 
 onMounted(() => load());
+
+// One click starts with the saved settings (issue #119); a sync already going is just shown.
+// Before the status is loaded nothing is known about the linked sources: no start yet.
+const canSync = computed(() => running.value || (Boolean(status.value) && selectedSources(status.value, linked.value).length > 0));
+const syncNow = () => router.push({ path: "/app/sync", query: running.value ? { step: "run" } : { step: "run", start: "1" } });
 </script>
 
 <template>
@@ -170,7 +181,18 @@ onMounted(() => load());
             </div>
             <div v-else class="mt-3 text-xs text-base-content/60">{{ $t("dashboard.noSyncYet") }}</div>
           </div>
-          <router-link to="/app/sync" class="btn btn-primary w-full sm:w-auto"><RefreshCw class="size-4" />{{ $t("dashboard.syncNow") }}</router-link>
+          <div class="w-full sm:w-auto">
+            <!-- A fixed width, so the percentage doesn't move what sits beside it. -->
+            <!-- While it runs the button is neutral: the accent is for starting one. It still opens the progress. -->
+            <button type="button" class="btn btn-lg w-full sm:w-56" :class="running ? 'text-base-content' : 'btn-primary'" :disabled="!canSync" :aria-busy="running" data-testid="sync-now" @click="syncNow">
+              <LoaderCircle v-if="running" class="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /><Play v-else class="size-5" aria-hidden="true" />{{ running ? $t("syncNow.running", { percent: Math.floor(run.progress) }) : $t("dashboard.syncNow") }}
+            </button>
+            <SyncSkipped :status="status" :linked="linked" />
+          </div>
+        </div>
+        <div v-if="status" class="border-t border-base-300 px-6 py-4">
+          <p class="mb-3 text-sm text-base-content/70">{{ running ? $t("syncNow.leadRunning") : $t("syncNow.lead") }}</p>
+          <SyncSettings :status="status" :linked="linked" :locked="running" />
         </div>
       </section>
 
@@ -205,7 +227,7 @@ onMounted(() => load());
               <div class="text-sm font-medium">{{ $t(`dashboard.steps.${step.key}`, { count: number(step.count, locale) }, step.count) }}</div>
               <div v-if="step.detail" class="text-xs text-base-content/60">{{ step.detail }}</div>
             </div>
-            <router-link :to="step.to" class="btn btn-sm shrink-0" :class="step.primary ? 'btn-primary' : ''">{{ step.action }}</router-link>
+            <router-link v-if="step.to" :to="step.to" class="btn btn-sm shrink-0">{{ step.action }}</router-link>
           </li>
         </ul>
         <p v-else-if="coverage" class="py-6 text-center text-sm text-base-content/50">{{ $t("dashboard.steps.none") }}</p>

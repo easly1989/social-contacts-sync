@@ -4,6 +4,8 @@ import { useI18n } from "vue-i18n";
 import { ChevronDown, ChevronUp, CircleAlert, GripVertical } from "lucide-vue-next";
 
 import SourceMark from "../SourceMark.vue";
+import type { ReorderMessage } from "@ui-sdk/core";
+import { SortableHandle, SortableItem, SortableRoot } from "./sortable";
 import TelegramLink from "../TelegramLink.vue";
 import WhatsAppLink from "../WhatsAppLink.vue";
 import { api } from "../../api";
@@ -66,17 +68,25 @@ function detail(key: SourceKey): string {
     .join(" · ");
 }
 
-function move(index: number, delta: number): void {
-  const order = [...syncPrefs.value.order];
-  const [item] = order.splice(index, 1);
-  order.splice(index + delta, 0, item);
-  syncPrefs.value.order = order;
-}
-
 // Networks with no linked profile wait behind "Show all" (issue #104).
 const showEmpty = ref(false);
 const emptyCount = computed(() => syncPrefs.value.order.filter(noProfiles).length);
-const shown = computed(() => syncPrefs.value.order.map((key, index) => ({ key, index })).filter(({ key }) => showEmpty.value || !noProfiles(key)));
+const shownKeys = computed(() => syncPrefs.value.order.filter((key) => showEmpty.value || !noProfiles(key)));
+const rows = (order: string[]) => order as SourceKey[];
+// What a screen reader hears while a source moves, in the app's language.
+const announce = (m: ReorderMessage) => t(`syncNow.announce.${m.type}`, { name: m.label, position: m.position, total: m.total });
+// The list reorders the sources it shows; the hidden ones keep their places.
+function reorder(keys: string[]): void {
+  const next = [...keys];
+  syncPrefs.value.order = syncPrefs.value.order.map((key) => (keys.includes(key) ? (next.shift() as SourceKey) : key));
+}
+// A step with the arrows swaps with the next row on screen, not with a hidden network.
+function move(key: SourceKey, delta: number): void {
+  const keys = [...shownKeys.value];
+  const at = keys.indexOf(key);
+  [keys[at], keys[at + delta]] = [keys[at + delta], keys[at]];
+  reorder(keys);
+}
 // A site that closed the app's session: said once, above the list.
 const closed = computed(() => syncPrefs.value.order.filter((k) => state(k) === "closed"));
 
@@ -113,10 +123,12 @@ onUnmounted(() => window.clearInterval(poll));
     <div v-for="key in closed" :key="key" role="alert" class="alert alert-warning alert-soft text-sm" data-testid="session-closed">
       <CircleAlert class="size-5" /><span>{{ $t("sources.closedBanner", { network: nameOf(key) }) }}</span>
     </div>
-    <ol class="space-y-2" :aria-label="$t('syncSetup.sources')">
-      <li v-for="({ key, index }, position) in shown" :key="key" class="rounded-xl border border-base-300 bg-base-100" :data-testid="`source-${key}`">
+    <SortableRoot v-slot="list" :value="shownKeys" :label="(key: string) => nameOf(key as SourceKey)" :message="announce" class="space-y-2" :aria-label="$t('syncSetup.sources')" @value-change="reorder">
+      <SortableItem v-for="(key, position) in rows(list.state.order)" :key="key" :value="key" class="rounded-xl border border-base-300 bg-base-100" :data-testid="`source-${key}`">
         <div class="flex flex-wrap items-center gap-3 px-4 py-3" :class="{ 'opacity-60': noProfiles(key) || (!usable(key) && connecting !== key) }">
-          <GripVertical class="size-4 text-base-content/30" aria-hidden="true" />
+          <SortableHandle :value="key" class="btn btn-ghost btn-square min-h-11 min-w-11 cursor-grab text-base-content/70 focus-visible:outline-primary" :aria-label="$t('syncNow.reorder', { name: nameOf(key) })" :data-testid="`grip-${key}`">
+            <GripVertical class="size-4" aria-hidden="true" />
+          </SortableHandle>
           <span class="w-4 text-xs font-semibold text-base-content/50">{{ position + 1 }}</span>
           <SourceMark :source="key" size="size-9" icon-size="size-5" />
           <div class="min-w-[9rem] flex-1">
@@ -146,8 +158,8 @@ onUnmounted(() => window.clearInterval(poll));
             <span v-if="signingIn === key" class="loading loading-spinner loading-xs"></span>{{ state(key) === "closed" ? $t("sources.signInAgain") : $t("sources.signIn") }}
           </button>
           <div class="join">
-            <button type="button" class="btn btn-ghost btn-xs join-item" :disabled="index === 0" :aria-label="$t('syncSetup.moveUp', { name: nameOf(key) })" @click="move(index, -1)"><ChevronUp class="size-4" /></button>
-            <button type="button" class="btn btn-ghost btn-xs join-item" :disabled="index === syncPrefs.order.length - 1" :aria-label="$t('syncSetup.moveDown', { name: nameOf(key) })" @click="move(index, 1)">
+            <button type="button" class="btn btn-ghost btn-xs join-item" :disabled="position === 0" :aria-label="$t('syncSetup.moveUp', { name: nameOf(key) })" @click="move(key, -1)"><ChevronUp class="size-4" /></button>
+            <button type="button" class="btn btn-ghost btn-xs join-item" :disabled="position === list.state.order.length - 1" :aria-label="$t('syncSetup.moveDown', { name: nameOf(key) })" @click="move(key, 1)">
               <ChevronDown class="size-4" />
             </button>
           </div>
@@ -174,8 +186,8 @@ onUnmounted(() => window.clearInterval(poll));
           <div class="min-w-[14rem] flex-1 sm:max-w-sm"><TelegramLink @change="onTelegram" /></div>
           <button type="button" class="btn btn-ghost btn-sm" @click="connecting = undefined">{{ $t("common.cancel") }}</button>
         </div>
-      </li>
-    </ol>
+      </SortableItem>
+    </SortableRoot>
     <button v-if="emptyCount" type="button" class="btn btn-ghost btn-xs" :aria-expanded="showEmpty" data-testid="networks-show-all" @click="showEmpty = !showEmpty">
       {{ showEmpty ? $t("sources.hideEmpty") : $t("sources.showEmpty", { count: emptyCount }) }}<ChevronUp v-if="showEmpty" class="size-3.5" /><ChevronDown v-else class="size-3.5" />
     </button>

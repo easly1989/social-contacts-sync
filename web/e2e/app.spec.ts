@@ -35,7 +35,8 @@ test("dashboard: coverage in three parts, next steps, sources and activity (issu
     /21 contacts wait in the review inbox\s*12 of them have no photo yet · 4 photos changed outside the app/,
     /Find profiles for 284 contacts without a source\s*Last search Oct 10, 2026/,
   ]);
-  await expect(steps.nth(0).getByRole("link", { name: "Sync", exact: true })).toHaveAttribute("href", "/app/sync?step=run");
+  // The one "Sync now" is the button in the coverage card (issue #119), not a second one in this list.
+  await expect(steps.nth(0).getByRole("link")).toHaveCount(0);
   await expect(steps.nth(1).getByRole("link", { name: "Review" })).toHaveAttribute("href", "/app/sync?step=review");
   await expect(steps.nth(2).getByRole("link", { name: "Search" })).toHaveAttribute("href", "/app/sync?step=review");
 
@@ -92,7 +93,7 @@ test("sync: sources and profile networks in one order, switched off in Sources, 
   await expect(summary.getByText("1,248", { exact: true })).toBeVisible();
   await expect(summary.getByText("474", { exact: true })).toBeVisible();
   await expect(summary.getByText("up to 12 min")).toBeVisible();
-  await summary.getByRole("button", { name: "Change sources" }).click();
+  await page.getByRole("link", { name: "Change order" }).click();
   await expect(page).toHaveURL(/step=sources$/);
   await page.getByRole("button", { name: "Move Gravatar up" }).click();
   await expect(page.getByRole("list", { name: "Sources" }).getByRole("listitem").first()).toContainText("Gravatar");
@@ -103,7 +104,7 @@ test("sync: sources and profile networks in one order, switched off in Sources, 
 
   await page.getByTestId("wizard-step-run").click();
   await screenshot(page, "23b-sync-run");
-  await page.getByRole("button", { name: "Start sync" }).click();
+  await page.getByRole("button", { name: "Sync now" }).click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   // The web version reads Instagram, Facebook and LinkedIn only once they're turned on.
   expect(syncSources()).toBe("gravatar,whatsapp,bluesky,github");
@@ -112,7 +113,7 @@ test("sync: sources and profile networks in one order, switched off in Sources, 
   for (const name of ["Gravatar", "WhatsApp", "Bluesky", "GitHub"]) await page.getByRole("checkbox", { name: `Use ${name}` }).uncheck();
   await page.getByTestId("wizard-step-run").click();
   await expect(page.getByText("Choose at least one source.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Start sync" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeDisabled();
 });
 
 test("sync without WhatsApp offers to connect it", async ({ page }) => {
@@ -121,7 +122,7 @@ test("sync without WhatsApp offers to connect it", async ({ page }) => {
   await expect(page.getByTestId("state-whatsapp")).toHaveText("Not connected");
   await expect(page.getByTestId("source-whatsapp").getByRole("link", { name: "Connect" })).toBeVisible();
   await page.getByTestId("wizard-step-run").click();
-  await page.getByRole("button", { name: "Start sync" }).click();
+  await page.getByRole("button", { name: "Sync now" }).click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   expect(syncSources()).toBe("gravatar,bluesky,github");
 });

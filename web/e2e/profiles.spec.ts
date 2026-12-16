@@ -68,9 +68,8 @@ test("one inbox, three groups and one count: Safe, To look at, No candidates (is
   await expect(nav.getByTestId("review-badge")).toHaveText("7");
   await nav.getByRole("link", { name: "Sync 7 contacts to review" }).click();
   // The stepper and the inbox say the same count.
-  await expect(step(page, "sources")).toHaveAttribute("aria-current", "step");
+  await expect(step(page, "run")).toHaveAttribute("aria-current", "step");
   await expect(step(page, "review")).toContainText("7");
-  await page.getByTestId("wizard-next").click();
   await page.getByTestId("wizard-next").click();
   await expect(page).toHaveURL(/\/app\/sync\?step=review$/);
   await expect(page.getByRole("heading", { name: "Review what was found" })).toBeVisible();
@@ -401,7 +400,7 @@ test("a typed shortcut in a field is not a shortcut, and keys outside the list l
 test("Apply all safe, Skip all and Search wait while a sync runs (issue #118)", async ({ page }) => {
   backend.profiles!.suggestions = [safeCard("ar", "Anna Rossi", 1), lowCard("dg", "Davide Gallo", 3), nothing("gc", "Giulia Colombo")];
   await page.goto("/app/sync?step=run");
-  await page.getByRole("button", { name: "Start sync" }).click();
+  await page.getByRole("button", { name: "Sync now" }).click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   await backend.send(EventType.SyncProgress, { progress: 10, syncCount: 0, totalContacts: 10, checked: 1, phase: "photos", counters: { added: 0, replaced: 0, kept: 0, alreadyHadPhoto: 0, noMatch: 0, errors: 0 } });
   await page.getByTestId("wizard-step-review").click();
@@ -543,11 +542,10 @@ test("Review: one card per contact, profiles ticked and confirmed, bulk errors s
   const nav = page.getByRole("navigation", { name: "Main navigation" }).first();
   await expect(nav.getByTestId("review-badge")).toHaveText("2");
   await nav.getByRole("link", { name: "Sync 2 contacts to review" }).click();
-  // Sync opens on Sources; the stepper says what waits in Review.
+  // Sync opens on the sync itself; the stepper says what waits in Review.
   await expect(page).toHaveURL(/\/app\/sync$/);
-  await expect(step(page, "sources")).toHaveAttribute("aria-current", "step");
+  await expect(step(page, "run")).toHaveAttribute("aria-current", "step");
   await expect(step(page, "review")).toContainText("2");
-  await page.getByTestId("wizard-next").click();
   await page.getByTestId("wizard-next").click();
   await expect(page).toHaveURL(/\/app\/sync\?step=review$/);
 
@@ -690,19 +688,24 @@ test("Review on a phone: the steps fold into a menu and the inbox fits", async (
   await expect(page).toHaveURL(/step=run$/);
 });
 
-test("Sync opens on Sources; every step can be skipped; old addresses lead to Review (issues #81, #107, #118)", async ({ page }) => {
+test("Sync opens on the sync; every step can be skipped; old addresses lead to Review (issues #81, #107, #118)", async ({ page }) => {
   await page.goto("/app/sync");
   await expect(page.getByRole("heading", { name: "Sync", exact: true })).toBeVisible();
-  await expect(step(page, "sources")).toHaveAttribute("aria-current", "step");
-  await expect(page.getByText("Step 1 of 4").last()).toBeVisible();
+  await expect(step(page, "run")).toHaveAttribute("aria-current", "step");
+  await expect(page.getByText("Step 2 of 4").last()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sync photos", exact: true })).toBeVisible();
   // Sources can't be skipped, only left with Next; the others can.
+  await step(page, "sources").click();
+  await expect(page.getByRole("heading", { name: "Choose where photos come from", exact: true })).toBeVisible();
+  await expect(page.getByText("Step 1 of 4").last()).toBeVisible();
   await expect(page.getByTestId("wizard-skip")).toHaveCount(0);
+  await page.getByTestId("wizard-next").click();
+  await expect(page).toHaveURL(/step=run$/);
   for (const [name, title] of [
-    ["run", "Sync photos"],
     ["review", "Review what was found"],
     ["summary", "Summary"],
   ]) {
-    await (name === "run" ? page.getByTestId("wizard-next") : page.getByTestId("wizard-skip")).click();
+    await page.getByTestId("wizard-skip").click();
     await expect(page).toHaveURL(new RegExp(`step=${name}$`));
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
   }
