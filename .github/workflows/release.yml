@@ -78,6 +78,8 @@ jobs:
         with:
           name: packages-${{ matrix.name }}
           if-no-files-found: error
+          # The publish job in this run is the only consumer; 3 days leave room to re-run it.
+          retention-days: 3
           path: |
             desktop/dist/*.exe
             desktop/dist/*.AppImage
@@ -90,6 +92,7 @@ jobs:
         with:
           name: traces-${{ matrix.name }}
           path: desktop/e2e/.results/
+          retention-days: 7
 
   publish:
     name: Publish GitHub Release
