@@ -48,7 +48,7 @@ test("Sources: linked profiles one row per network, each with its toggle (issue 
 
   await page.reload();
   await page.getByTestId("wizard-step-run").click();
-  await page.getByRole("button", { name: "Start sync" }).click();
+  await page.getByRole("button", { name: "Sync now" }).click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   const query = new URL(backend.requested("/api/init_sync")!.url()).searchParams;
   expect(sourcesSent()).toContain("instagram");
@@ -62,7 +62,7 @@ test("Sources: the old Settings switch, turned on, carries over to the three net
   await page.goto("/app/sync?step=sources");
   for (const name of ["Instagram", "Facebook", "LinkedIn"]) await expect(page.getByRole("checkbox", { name: `Use ${name}` })).toBeChecked();
   await page.getByTestId("wizard-step-run").click();
-  await page.getByRole("button", { name: "Start sync" }).click();
+  await page.getByRole("button", { name: "Sync now" }).click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   expect(sourcesSent()).toEqual(expect.arrayContaining(["instagram", "facebook", "linkedin", "github", "bluesky"]));
 });

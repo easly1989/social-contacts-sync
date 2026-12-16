@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useRoute, useRouter } from "vue-router";
 import { ArrowRight, Check, CircleAlert, ImagePlus, Info, ListChecks, Pin, RefreshCw, RotateCcw, Search, ShieldCheck, Square, TriangleAlert } from "lucide-vue-next";
 
 import PhotoZoom from "../PhotoZoom.vue";
 import SourceBadge from "../SourceBadge.vue";
 import SourceMark from "../SourceMark.vue";
 import StatTile from "../StatTile.vue";
+import SyncSettings from "./SyncSettings.vue";
 import TelegramLink from "../TelegramLink.vue";
 import WhatsAppLink from "../WhatsAppLink.vue";
 import { api } from "../../api";
@@ -17,12 +19,14 @@ import { linkedinNoticeSeen, linkedinRereads, linkNetworks, loginNetworks } from
 import { networkInfo } from "../../profileNetworks";
 import { resetRun, run, running, skipNetwork, startRun, stopRun } from "../../runState";
 import { sourceInfo } from "../../sources";
-import { isNetwork, syncPrefs } from "../../syncPrefs";
+import { isNetwork, selectedSources, syncPrefs } from "../../syncPrefs";
 import { GoogleStats, LinkedNetworks, PinnedProfiles, RunOptions, SessionStatus, SocialNetwork, SourceId, SourceKey, SyncIssue, SyncProgress } from "../../../../interfaces/api";
 
 // Sync › Run (issue #82, mockups in #76): what a sync does, then its progress.
-defineProps<{ blocked?: boolean }>();
-const emit = defineEmits<{ review: []; sources: [] }>();
+const props = defineProps<{ blocked?: boolean }>();
+const emit = defineEmits<{ review: [] }>();
+const route = useRoute();
+const router = useRouter();
 const { locale, t } = useI18n();
 
 const status = ref<SessionStatus>();
@@ -36,22 +40,20 @@ onMounted(async () => {
   status.value = await api.status();
   stats.value = await api.stats().catch(() => undefined);
   linked.value = await api.linkedNetworks().catch(() => undefined);
+  // "Sync now" on the Dashboard comes here and starts with the saved settings (issue #119).
+  if (!route.query.start) return;
+  await router.replace({ query: { step: "run" } });
+  if (!run.started && selected.value.length && !props.blocked) void start();
 });
 
 const options = computed(() => syncPrefs.value.options);
-// The two that matter; the others wait under Advanced (issue #107).
-const optionKeys: (keyof RunOptions)[] = ["fillMissing", "updatePinned"];
-const advancedKeys: (keyof RunOptions)[] = ["lookDifferent", "decideAll"];
+// Fill in missing photos and "I decide every contact" are chips (issue #119); the others wait under Advanced (issue #107).
+const optionKeys: (keyof RunOptions)[] = ["updatePinned"];
+const advancedKeys: (keyof RunOptions)[] = ["lookDifferent"];
 // "I decide every contact" applies nothing: the two options that apply photos don't count then.
 const optionDisabled = (key: keyof RunOptions) => options.value.decideAll && (key === "fillMissing" || key === "updatePinned");
 
-function available(source: SourceKey): boolean {
-  if (source === "whatsapp") return Boolean(status.value?.whatsappConnected);
-  if (source === "telegram") return Boolean(status.value?.telegramConnected);
-  // A network with no linked profile has nothing to read, as Sources shows it.
-  return !isNetwork(source) || !linked.value || (linked.value.networks[source]?.profiles ?? 0) > 0;
-}
-const selected = computed(() => syncPrefs.value.order.filter((s) => available(s) && syncPrefs.value.enabled.includes(s)));
+const selected = computed(() => selectedSources(status.value, linked.value));
 const nameOf = (key: SourceKey) => (isNetwork(key) ? linkNetworks[key].name : sourceInfo[key as SourceId].name);
 // Desktop: a login network without a session isn't read with the login; said before starting, with the sign-in (issue #107).
 const withoutLogin = computed(() => (isDesktop.value ? selected.value.filter((k) => loginNetworks.includes(k) && !loginOf(k)?.loggedIn) : []));
@@ -138,7 +140,17 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
 
 <template>
   <!-- Before starting -->
-  <div v-if="!run.started" class="grid gap-5 xl:grid-cols-[1fr_320px]">
+  <div v-if="!run.started" class="space-y-5">
+    <!-- One click starts with what is saved (issue #119); the chips change it in place. -->
+    <section class="rounded-box border border-base-300 bg-base-100 p-6" data-testid="sync-now">
+      <div class="flex flex-wrap items-center gap-4">
+        <p class="min-w-[14rem] flex-1 text-sm text-base-content/70">{{ $t("syncNow.lead") }}</p>
+        <button type="button" class="btn btn-primary btn-lg max-sm:w-full" :disabled="!selected.length || blocked" data-testid="run-start" @click="start"><RefreshCw class="size-5" />{{ $t("dashboard.syncNow") }}</button>
+      </div>
+      <p v-if="blocked" class="mt-3 text-sm text-warning" data-testid="run-blocked">{{ $t("runTab.blocked") }}</p>
+      <div class="mt-4 border-t border-base-300 pt-4"><SyncSettings v-if="status" :status="status" :linked="linked" /></div>
+    </section>
+    <div class="grid gap-5 xl:grid-cols-[1fr_320px]">
     <section class="rounded-box border border-base-300 bg-base-100 p-6" data-testid="run-options">
       <h2 class="font-semibold">{{ $t("runTab.optionsTitle") }}</h2>
       <p class="mt-0.5 text-sm text-base-content/60">{{ $t("runTab.optionsLead") }}</p>
@@ -194,7 +206,6 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
           </div>
           <div class="flex justify-between"><dt class="text-base-content/60">{{ $t("syncSetup.estimate") }}</dt><dd class="font-semibold">{{ estimate ? $t("syncSetup.upTo", { minutes: estimate }) : "—" }}</dd></div>
         </dl>
-        <button type="button" class="btn btn-ghost btn-xs mt-2 px-0 text-primary" @click="emit('sources')">{{ $t("runTab.changeSources") }}<ArrowRight class="size-3.5" /></button>
         <p v-for="network in withoutLogin" :key="network" class="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-warning/10 px-3 py-2 text-xs" data-testid="run-no-login">
           <TriangleAlert class="size-4 shrink-0 text-warning" /><span class="flex-1">{{ $t("runTab.noLogin", { network: nameOf(network) }) }}</span>
           <button type="button" class="btn btn-xs" :disabled="signingIn === network" @click="signIn(network)">{{ $t("sources.signIn") }}</button>
@@ -202,11 +213,9 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
         <div class="mt-3 flex gap-2 rounded-lg bg-base-200 p-3 text-xs text-base-content/60">
           <ShieldCheck class="size-4 shrink-0 text-success" /><span>{{ $t("runTab.safeNote") }}</span>
         </div>
-        <p v-if="!selected.length" class="mt-4 text-sm text-error">{{ $t("syncSetup.noSources") }}</p>
-        <p v-if="blocked" class="mt-4 text-sm text-warning" data-testid="run-blocked">{{ $t("runTab.blocked") }}</p>
-        <button type="button" class="btn btn-primary w-full" :class="blocked ? 'mt-2' : 'mt-5'" :disabled="!selected.length || blocked" data-testid="run-start" @click="start"><RefreshCw class="size-4" />{{ $t("syncSetup.start") }}</button>
       </section>
       <p class="flex gap-2 px-1 text-xs text-base-content/50"><Info class="size-4 shrink-0" />{{ $t("syncSetup.rateNote") }}</p>
+    </div>
     </div>
   </div>
 

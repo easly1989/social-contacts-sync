@@ -33,7 +33,7 @@ const legacy: Record<string, Step> = { profiles: "review", photos: "review", sea
 const step = computed<Step>(() => {
   const asked = String(route.query.step ?? route.query.tab);
   const known = (steps as readonly string[]).includes(asked) ? (asked as Step) : legacy[asked];
-  return known ?? (running.value ? "run" : "sources");
+  return known ?? "run";
 });
 const index = computed(() => steps.indexOf(step.value));
 const go = (key: Step) => router.replace({ query: { step: key } });
@@ -72,6 +72,10 @@ watch(
     if (!runId) return;
     void load();
     void loadReviewCount(true);
+    // Watching it end, the person lands on what is left to decide (issue #119).
+    if (step.value !== "run" || run.cancelled || !run.counters.queued) return;
+    notify(t("dashboard.syncResult", { applied: run.counters.added + run.counters.replaced, queued: run.counters.queued }));
+    go("review");
   }
 );
 
@@ -167,7 +171,7 @@ const menuOpen = ref(false);
       </header>
 
       <SourceOrder v-if="step === 'sources'" />
-      <RunTab v-else-if="step === 'run'" :blocked="blocked" @review="go('review')" @sources="go('sources')" />
+      <RunTab v-else-if="step === 'run'" :blocked="blocked" @review="go('review')" />
       <SyncSummary v-else-if="step === 'summary'" :overview="overview" :blocked="blocked" @run="go('run')" />
       <ReviewInbox v-else-if="overview" :overview="overview" @changed="load" />
       <div v-else-if="loadError" class="flex flex-col items-center gap-3 py-12 text-sm text-base-content/70">

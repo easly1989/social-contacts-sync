@@ -1,6 +1,6 @@
 import { ref, watch } from "vue";
 
-import { LinkNetwork, RunOptions, SourceKey } from "../../interfaces/api";
+import { LinkedNetworks, LinkNetwork, RunOptions, SessionStatus, SourceKey } from "../../interfaces/api";
 import { linkNetworks, loginNetworks } from "./profileLinks";
 import { isDesktop } from "./settings";
 
@@ -65,6 +65,17 @@ function readPrefs(): SyncPrefs {
 }
 
 export const syncPrefs = ref<SyncPrefs>(readPrefs());
+
+/** What a sync can read now: WhatsApp and Telegram need a link, a network needs a linked profile. */
+export function sourceUsable(key: SourceKey, status?: SessionStatus, linked?: LinkedNetworks): boolean {
+  if (key === "whatsapp") return Boolean(status?.whatsappConnected);
+  if (key === "telegram") return Boolean(status?.telegramConnected);
+  return !isNetwork(key) || !linked || (linked.networks[key]?.profiles ?? 0) > 0;
+}
+
+/** The sources the next sync reads: on, usable, in the saved order. */
+export const selectedSources = (status?: SessionStatus, linked?: LinkedNetworks): SourceKey[] =>
+  syncPrefs.value.order.filter((key) => syncPrefs.value.enabled.includes(key) && sourceUsable(key, status, linked));
 
 export function setEnabled(key: SourceKey, on: boolean): void {
   syncPrefs.value.enabled = on ? [...new Set([...syncPrefs.value.enabled, key])] : syncPrefs.value.enabled.filter((k) => k !== key);
