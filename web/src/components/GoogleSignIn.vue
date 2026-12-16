@@ -37,6 +37,10 @@ onBeforeUnmount(() => window.clearInterval(poll));
       <p class="mt-1.5 text-base-content/80">{{ $t("setup.signin.expiredText") }}</p>
       <p class="mt-2 text-xs text-base-content/60">{{ $t("setup.signin.expiredTip") }}</p>
     </div>
+    <div v-else-if="sessionStatus?.googleNoContacts" class="rounded-box border border-warning/40 bg-warning/10 p-4 text-sm" role="alert" data-testid="signin-no-contacts">
+      <div class="flex items-center gap-2 font-semibold"><TriangleAlert class="size-4 shrink-0 text-warning" />{{ $t("setup.signin.noContactsTitle") }}</div>
+      <p class="mt-1.5 text-base-content/80">{{ $t("setup.signin.noContactsText") }}</p>
+    </div>
     <div v-if="waiting" class="mt-4 rounded-box border border-base-300 p-4 text-center">
       <span class="loading loading-dots loading-md text-primary"></span>
       <div class="mt-1 text-sm font-semibold">{{ $t("setup.signin.waiting") }}</div>

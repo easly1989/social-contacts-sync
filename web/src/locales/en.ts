@@ -931,6 +931,8 @@ export default {
       },
     },
     signin: {
+      noContactsTitle: "Google didn't give the app access to your contacts",
+      noContactsText: "On Google's permissions screen the Contacts box was left unticked, so the sign-in can't read your contacts. Sign in again and leave “See, edit, download and permanently delete your contacts” ticked.",
       expiredTitle: "Google closed the app's access to your contacts",
       expiredText: "Google ends the sign-in after 7 days while your Google project is in Testing, or when the app's access is removed from your Google account. Sign in again to carry on: history, settings and your WhatsApp and Telegram links stay as they are.",
       expiredTip: "To stop it happening every week, publish the app in your Google project: in the Google Cloud console open Google Auth Platform → Audience (OAuth consent screen in older consoles) and choose Publish app. Signing in then shows the “unverified app” warning, as it does now, and the sign-in no longer expires after 7 days.",

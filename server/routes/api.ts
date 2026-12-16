@@ -9,7 +9,7 @@ import { WAState } from "whatsapp-web.js";
 import { EventType, SessionStatus, SyncOptions } from "../../interfaces/api";
 import { initWhatsApp } from "../src/whatsapp";
 import { initSync } from "../src/sync";
-import { generateGoogleAuthUrl, getOAuth2ClientFromCode } from "../src/gapi";
+import { generateGoogleAuthUrl, getOAuth2ClientFromCode, lacksContactsAccess } from "../src/gapi";
 import { deleteFromCache, getFromCache, setInCache } from "../src/cache";
 import { enforcePayments } from "../src/config";
 import { checkPurchase } from "../src/payments";
@@ -70,6 +70,12 @@ const signInFailedPage = browserPage(
   "L'accesso non è stato completato: chiudi questa scheda, torna a Social Contacts Sync e premi di nuovo Accedi con Google."
 );
 
+const noContactsPage = browserPage(
+  "Contacts access wasn't granted",
+  "Google lets you untick permissions. Close this tab, go back to Social Contacts Sync, press Sign in with Google again and tick “See, edit, download and permanently delete your contacts”.",
+  "L'accesso ai contatti non è stato concesso: Google permette di togliere la spunta ai permessi. Chiudi questa scheda, torna a Social Contacts Sync, premi di nuovo Accedi con Google e lascia attivo il permesso sui contatti."
+);
+
 router.get("/", (req: Request, res: Response) => {
   res.send("{}");
 });
@@ -103,6 +109,7 @@ router.get("/status", async (req: Request, res: Response) => {
     whatsappConnected,
     googleConnected: getFromCache(req.sessionID, "gauth") !== undefined,
     googleExpired: getFromCache(req.sessionID, "google_expired") === true,
+    googleNoContacts: getFromCache(req.sessionID, "google_no_contacts") === true,
     enforcePayments,
     desktop: desktopMode,
     whatsappStarting: Boolean(whatsappClient) && !whatsappConnected,
@@ -165,8 +172,14 @@ router.get("/google_callback", async (req: Request, res: Response) => {
   try {
     const gAuth = await getOAuth2ClientFromCode(code as string, redirectUri);
     const { sessionId: sessionID, returnTo = "/options" } = signIn;
+    if (lacksContactsAccess(gAuth.credentials.scope)) {
+      // Keep nothing: this sign-in can't read contacts, and saving it would make every page fail with 403.
+      setInCache(sessionID, "google_no_contacts", true);
+      return desktopMode ? res.send(noContactsPage) : res.redirect("/?error=google_contacts_not_granted");
+    }
     setInCache(sessionID, "gauth", gAuth);
     deleteFromCache(sessionID, "google_expired");
+    deleteFromCache(sessionID, "google_no_contacts");
     persistGoogleAuth(gAuth);
     // The desktop app has one session for the window and the browser, so
     // the session alone can't tell them apart.

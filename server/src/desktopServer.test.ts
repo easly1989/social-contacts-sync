@@ -279,3 +279,54 @@ test("desktop sign-in finishes in the app window, not in the browser", async (t)
   const status = (await (await fetch(`${base}/status`)).json()) as { googleConnected: boolean };
   assert.equal(status.googleConnected, true);
 });
+
+test("desktop sign-in without the Contacts permission is refused and not saved", async (t) => {
+  // Google's consent screen let the user untick Contacts: the grant names only the profile scopes.
+  const google = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ access_token: "access", refresh_token: "refresh", expires_in: 3600, token_type: "Bearer", scope: "openid email profile" }));
+  });
+  await new Promise<void>((resolve) => google.listen(0, "127.0.0.1", resolve));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "scs-noscope-"));
+  const { base, child } = await startDesktopServer({
+    SCS_DATA_DIR: dataDir,
+    SCS_DATA_KEY: crypto.randomBytes(32).toString("base64"),
+    GOOGLE_CLIENT_ID: "1-abc.apps.googleusercontent.com",
+    GOOGLE_CLIENT_SECRET: "secret",
+    SCS_GOOGLE_TOKEN_ENDPOINT: `http://127.0.0.1:${(google.address() as AddressInfo).port}/token`,
+  });
+  t.after(() => {
+    child.kill();
+    google.close();
+  });
+
+  const start = await fetch(`${base}/google_auth_start`, { redirect: "manual" });
+  const state = new URL(start.headers.get("location")!).searchParams.get("state");
+  const callback = await fetch(`${base}/google_callback?code=the-code&state=${state}`, { headers: { "Sec-Fetch-Site": "cross-site" }, redirect: "manual" });
+  assert.match(await callback.text(), /Contacts access wasn&#39;t granted|Contacts access wasn't granted/);
+
+  const status = (await (await fetch(`${base}/status`)).json()) as Record<string, unknown>;
+  assert.equal(status.googleConnected, false);
+  assert.equal(status.googleNoContacts, true);
+  assert.equal(fs.existsSync(path.join(dataDir, "google-token.enc")), false);
+});
+
+test("desktop mode: a saved sign-in without the Contacts permission is forgotten at start", async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "scs-savednoscope-"));
+  const key = crypto.randomBytes(32);
+  const tokenFile = path.join(dataDir, "google-token.enc");
+  fs.writeFileSync(tokenFile, encrypt({ refresh_token: "1//saved", access_token: "ya29.saved", expiry_date: Date.now() + 3600_000, scope: "openid email profile" }, key));
+
+  const { base, child } = await startDesktopServer({
+    SCS_DATA_DIR: dataDir,
+    SCS_DATA_KEY: key.toString("base64"),
+    GOOGLE_CLIENT_ID: "1-abc.apps.googleusercontent.com",
+    GOOGLE_CLIENT_SECRET: "s",
+  });
+  t.after(() => child.kill());
+
+  const status = (await (await fetch(`${base}/status`)).json()) as Record<string, unknown>;
+  assert.equal(status.googleConnected, false);
+  assert.equal(status.googleNoContacts, true);
+  assert.equal(fs.existsSync(tokenFile), false);
+});
