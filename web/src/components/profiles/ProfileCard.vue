@@ -126,7 +126,7 @@ defineExpose({ act, pickAt: (i: number) => photos.value[i] && choose(photos.valu
 </script>
 
 <template>
-  <section class="rounded-box border bg-base-100" :class="[selected || focused ? 'border-base-content/60' : 'border-base-300', focused ? 'ring-2 ring-base-content/20' : '', large ? 'p-6' : 'p-4']" data-testid="profile-card" :data-focused="focused || undefined">
+  <section class="rounded-box border bg-base-100" :class="[selected || focused ? 'border-base-content/60' : 'border-base-300', focused ? 'ring-2 ring-base-content/60' : '', large ? 'p-6' : 'p-4']" data-testid="profile-card" :data-focused="focused || undefined">
     <div class="flex flex-wrap items-center gap-3">
       <input
         v-if="selectable"

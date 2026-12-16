@@ -788,6 +788,7 @@ export default {
     rule: "A contact with several photos takes the one from {source} when it has one. Otherwise it waits in To look at.",
     ruleNone: "A contact with several photos waits in To look at, for you to choose.",
     resetPreferred: "Back to {source}",
+    resetNone: "Back to each card on its own",
     groups: { safe: "Safe", look: "To look at", none: "No candidates" },
     hints: { safe: "score {score}% or more and a single candidate", look: "several candidates or a low score", none: "no photo or profile found" },
     showList: "Show list",

@@ -790,6 +790,7 @@ const it: typeof en = {
     rule: "Un contatto con più foto prende quella di {source} se ce l'ha. Altrimenti resta in Da guardare.",
     ruleNone: "Un contatto con più foto resta in Da guardare, per scegliere tu.",
     resetPreferred: "Torna a {source}",
+    resetNone: "Torna a ogni scheda per conto suo",
     groups: { safe: "Sicuri", look: "Da guardare", none: "Senza candidati" },
     hints: { safe: "punteggio almeno {score}% e un solo candidato", look: "più candidati o punteggio basso", none: "nessuna foto o profilo trovato" },
     showList: "Vedi l'elenco",

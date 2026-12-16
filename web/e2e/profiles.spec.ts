@@ -226,7 +226,7 @@ test("Skip all takes the whole To look at group, and its Undo brings it back (is
   await expect(page.getByTestId("inbox-count")).toHaveText("31 contacts to review");
 });
 
-test("on a phone the undo bar sits above the steps and the tab bar (issue #118)", async ({ page }) => {
+test("on a phone the undo bar is in the page, above the groups, and scrolls away with it (issue #118)", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   backend.profiles!.suggestions = [safeCard("ar", "Anna Rossi", 1), lowCard("dg", "Davide Gallo", 3), lowCard("lb", "Laura Bruno", 4)];
   await page.goto("/app/sync?step=review");
@@ -235,6 +235,8 @@ test("on a phone the undo bar sits above the steps and the tab bar (issue #118)"
   await expect(bar).toContainText("Skipped 2 contacts.");
   const barBox = (await bar.boundingBox())!;
   const footerBox = (await page.getByTestId("wizard-footer").boundingBox())!;
+  const groupBox = (await page.getByTestId("group-safe").boundingBox())!;
+  expect(barBox.y + barBox.height).toBeLessThanOrEqual(groupBox.y);
   expect(barBox.y + barBox.height).toBeLessThanOrEqual(footerBox.y);
   await screenshot(page, "75f-inbox-undo-phone", { fullPage: false });
   await page.emulateMedia({ colorScheme: "dark" });
@@ -262,6 +264,47 @@ test("on a phone the Safe rows are cards that show the photo's source, and the b
   await screenshot(page, "75i-inbox-safe-phone", { fullPage: false });
   await page.emulateMedia({ colorScheme: "dark" });
   await screenshot(page, "75i-inbox-safe-phone-dark", { fullPage: false });
+});
+
+test("the undo bar does not follow the page down: nothing of it covers the buttons at the bottom (issue #118)", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  backend.profiles!.suggestions = [...Array.from({ length: 30 }, (_, i) => safeCard(`s${i}`, `Contact ${i}`, i)), lowCard("dg", "Davide Gallo", 3)];
+  await page.goto("/app/sync?step=review");
+  await page.getByTestId("skip-all").click();
+  await expect(page.getByTestId("undo-bar")).toContainText("Skipped 1 contact.");
+  await page.getByTestId("safe-list").click();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  // A bar that sticks to the viewport would still be on screen here, over the Skip and Summary buttons.
+  const bar = (await page.getByTestId("undo-bar").boundingBox())!;
+  expect(bar.y + bar.height).toBeLessThanOrEqual(0);
+  await expect(page.getByTestId("wizard-next")).toBeInViewport();
+});
+
+const withSyncSetup = (page: Page, setup: { order: string[]; enabled: string[] }) => page.addInitScript((value) => localStorage.setItem("scs.syncSetup", JSON.stringify(value)), setup);
+
+test("Preferred source: a profile network ranked first in the source order leaves each card on its own (issue #118)", async ({ page }) => {
+  await withSyncSetup(page, { order: ["instagram", "whatsapp", "gravatar", "telegram"], enabled: ["instagram", "whatsapp", "gravatar", "telegram"] });
+  backend.profiles!.suggestions = [photoCard("sg", "Sara Greco", ["whatsapp", "telegram", "gravatar"])];
+  await page.goto("/app/sync?step=review");
+  // Nothing is swapped to WhatsApp: the card still waits for a choice, and the rule says so.
+  await expect(page.getByTestId("group-look").getByTestId("profile-card").filter({ hasText: "Sara Greco" })).toBeVisible();
+  await expect(page.getByTestId("group-safe")).toHaveCount(0);
+  for (const source of ["whatsapp", "telegram", "gravatar"]) await expect(page.getByTestId(`prefer-${source}`)).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("prefer-rule")).toContainText("waits in To look at, for you to choose");
+  await expect(page.getByTestId("prefer-reset")).toHaveCount(0);
+  // Choosing one is remembered and can be reset to that.
+  await page.getByTestId("prefer-telegram").click();
+  await expect(page.getByTestId("prefer-reset")).toHaveText("Back to each card on its own");
+});
+
+test("Preferred source: a source switched off is not the default (issue #118)", async ({ page }) => {
+  await withSyncSetup(page, { order: ["whatsapp", "telegram", "gravatar"], enabled: ["gravatar", "telegram"] });
+  backend.profiles!.suggestions = [photoCard("sg", "Sara Greco", ["whatsapp", "telegram", "gravatar"])];
+  await page.goto("/app/sync?step=review");
+  await expect(page.getByTestId("prefer-telegram")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("prefer-whatsapp")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("prefer-rule")).toContainText("takes the one from Telegram");
+  await expect(page.getByTestId("group-safe").getByTestId("safe-rows").getByRole("row")).toContainText("Telegram");
 });
 
 test("To look at, with the keyboard: 1–9 pick a photo, Enter confirms, S skips, ↓ goes on (issue #118)", async ({ page }) => {

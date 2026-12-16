@@ -28,10 +28,14 @@ const { t, locale } = useI18n();
 const suggestions = computed(() => props.overview.suggestions);
 
 // The source whose photo wins wherever a contact has one (WhatsApp, Telegram, Gravatar), kept between visits.
-// Until chosen otherwise, the first of these in the user's source order (WhatsApp unless they moved it): the stored value is a source, or "none" for each card on its own.
+// Until chosen otherwise, the source the user ranks first among those switched on, when it is one of these (WhatsApp unless they moved it); a profile network first, or nothing on, leaves each card on its own.
+// The stored value is a source, or "none" for each card on its own.
 const preferSources: SourceId[] = ["whatsapp", "telegram", "gravatar"];
 const preferKey = "scs-preferred-source";
-const defaultSource = computed(() => preferSources.find((s) => s === syncPrefs.value.order.find((k) => preferSources.includes(k as SourceId))) ?? preferSources[0]);
+const defaultSource = computed<SourceId | undefined>(() => {
+  const first = syncPrefs.value.order.find((k) => syncPrefs.value.enabled.includes(k));
+  return preferSources.find((s) => s === first);
+});
 const stored = ref<string | null>(null);
 try {
   stored.value = localStorage.getItem(preferKey);
@@ -40,7 +44,7 @@ try {
 }
 const preferred = ref<SourceId | undefined>(stored.value === "none" ? undefined : (preferSources.find((s) => s === stored.value) ?? defaultSource.value));
 // Something else than the default was chosen: it can be reset.
-const customized = computed(() => stored.value !== null && stored.value !== defaultSource.value);
+const customized = computed(() => stored.value !== null && stored.value !== (defaultSource.value ?? "none"));
 
 // What each card has ticked, kept while the list is read again.
 const picks = reactive<Record<string, ProfilePick>>({});
@@ -184,13 +188,15 @@ async function offerUndo(done: ProfileBulkState): Promise<void> {
   const read = Date.now();
   const runs = await Promise.all(done.undo.map((g) => api.run(g.runId).catch(() => undefined)));
   const entries = done.undo.map((g, i) => ({ runId: g.runId, indexes: g.indexes.filter((index) => !runs[i]?.results[index]?.undone) })).filter((g) => g.indexes.length);
-  if (!entries.length || last.value) return;
+  // The reads above took time: what is left of the window may be gone.
+  const left = undoWindow - ago - (Date.now() - read);
+  if (!entries.length || last.value || left <= 0) return;
   const text = t(
     "inbox.applied",
     { count: number(done.contacts, locale.value), photos: t("inbox.photosN", done.photos ?? 0), profiles: t("profiles.list.profilesN", done.profiles) },
     done.contacts
   );
-  announce(text, () => undoApplied(entries), undoWindow - ago - (Date.now() - read));
+  announce(text, () => undoApplied(entries), left);
 }
 
 /** Takes back every entry the bulk wrote, then follows the undo (it runs at Google's pace) until it ends. */
@@ -317,7 +323,9 @@ async function stop(): Promise<void> {
         </div>
         <p class="flex w-full flex-wrap items-center gap-x-3 text-sm text-base-content/70" data-testid="prefer-rule">
           <span>{{ preferred ? $t("inbox.rule", { source: sourceInfo[preferred].name }) : $t("inbox.ruleNone") }}</span>
-          <button v-if="customized" type="button" class="btn btn-ghost btn-xs max-sm:h-11" data-testid="prefer-reset" @click="resetPrefer">{{ $t("inbox.resetPreferred", { source: sourceInfo[defaultSource].name }) }}</button>
+          <button v-if="customized" type="button" class="btn btn-ghost btn-xs max-sm:h-11" data-testid="prefer-reset" @click="resetPrefer">
+            {{ defaultSource ? $t("inbox.resetPreferred", { source: sourceInfo[defaultSource].name }) : $t("inbox.resetNone") }}
+          </button>
         </p>
       </div>
 
