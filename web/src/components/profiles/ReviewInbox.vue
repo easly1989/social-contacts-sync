@@ -138,15 +138,20 @@ async function applySafe(): Promise<void> {
   emit("changed");
 }
 // The progress takes the place of the button that started it: keyboard focus goes to it.
-// Whenever a bulk link ends, what it did can be undone, as one step.
 watch(
   () => bulk.value?.running,
   async (running, was) => {
-    if (running && !was) {
-      await nextTick();
-      progress.value?.focus();
-    }
-    if (was === true && !running && bulk.value) void offerUndo(bulk.value);
+    if (!running || was) return;
+    await nextTick();
+    progress.value?.focus();
+  }
+);
+// Whenever a bulk link ends, what it did can be undone, as one step. Watching its end time, not its running flag,
+// also catches one that ended between two readings of the list.
+watch(
+  () => bulk.value?.finishedAt,
+  (at, before) => {
+    if (at && at !== before && bulk.value && !bulk.value.running) void offerUndo(bulk.value);
   }
 );
 // A bulk that ended less than 30 seconds ago can be undone, also when the page was somewhere else meanwhile.
