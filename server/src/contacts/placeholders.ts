@@ -9,16 +9,21 @@ import { photoKey } from "./model";
   a sync replaces them as soon as a source has a real photo. What's kept is
   the address Google gave the uploaded photo, so a photo changed since, in
   the app or anywhere else, is no longer taken for the placeholder.
+
+  When each one was set is kept apart (issue #127), so an undo can tell a photo
+  set by hand after a run from one that was there before it. A placeholder
+  saved before that has no time.
 */
 
-function file(): string | undefined {
-  return process.env.SCS_DESKTOP === "1" && process.env.SCS_DATA_DIR ? path.join(process.env.SCS_DATA_DIR, "placeholders.json") : undefined;
+type Store = "placeholders" | "placeholder-times";
+
+function file(store: Store): string | undefined {
+  return process.env.SCS_DESKTOP === "1" && process.env.SCS_DATA_DIR ? path.join(process.env.SCS_DATA_DIR, `${store}.json`) : undefined;
 }
 
-/** Contact → photo address of its placeholder. */
-export function getPlaceholders(sessionId: string): Record<string, string> {
-  const f = file();
-  if (!f) return { ...getFromCache(sessionId, "placeholders") };
+function load(sessionId: string, store: Store): Record<string, string> {
+  const f = file(store);
+  if (!f) return { ...getFromCache(sessionId, store) };
   try {
     return JSON.parse(fs.readFileSync(f, "utf8"));
   } catch {
@@ -26,27 +31,47 @@ export function getPlaceholders(sessionId: string): Record<string, string> {
   }
 }
 
-function save(sessionId: string, placeholders: Record<string, string>): void {
-  const f = file();
-  if (!f) return setInCache(sessionId, "placeholders", placeholders);
+function save(sessionId: string, store: Store, data: Record<string, string>): void {
+  const f = file(store);
+  if (!f) return setInCache(sessionId, store, data);
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(`${f}.tmp`, JSON.stringify(placeholders, null, 2));
+  fs.writeFileSync(`${f}.tmp`, JSON.stringify(data, null, 2));
   fs.renameSync(`${f}.tmp`, f);
 }
 
-export function markPlaceholder(sessionId: string, contactId: string, photoUrl: string | undefined): void {
+/** Contact → photo address of its placeholder. */
+export function getPlaceholders(sessionId: string): Record<string, string> {
+  return load(sessionId, "placeholders");
+}
+
+export function markPlaceholder(sessionId: string, contactId: string, photoUrl: string | undefined, at = new Date().toISOString()): void {
   const key = photoKey(photoUrl);
   const placeholders = getPlaceholders(sessionId);
-  if (key) placeholders[contactId] = key;
-  else delete placeholders[contactId];
-  save(sessionId, placeholders);
+  const times = load(sessionId, "placeholder-times");
+  if (key) {
+    placeholders[contactId] = key;
+    times[contactId] = at;
+  } else {
+    delete placeholders[contactId];
+    delete times[contactId];
+  }
+  save(sessionId, "placeholders", placeholders);
+  save(sessionId, "placeholder-times", times);
 }
 
 export function clearPlaceholder(sessionId: string, contactId: string): void {
   const placeholders = getPlaceholders(sessionId);
   if (!(contactId in placeholders)) return;
   delete placeholders[contactId];
-  save(sessionId, placeholders);
+  save(sessionId, "placeholders", placeholders);
+  const times = load(sessionId, "placeholder-times");
+  if (delete times[contactId]) save(sessionId, "placeholder-times", times);
+}
+
+/** Whether the contact's placeholder was set after `since`. One saved without a time counts as set before. */
+export function placeholderSetAfter(sessionId: string, contactId: string, since: string): boolean {
+  const at = load(sessionId, "placeholder-times")[contactId];
+  return Boolean(at && getPlaceholders(sessionId)[contactId] && Date.parse(at) > Date.parse(since));
 }
 
 export function isPlaceholder(placeholders: Record<string, string>, contactId: string, photoUrl: string | undefined): boolean {
@@ -57,5 +82,8 @@ export function isPlaceholder(placeholders: Record<string, string>, contactId: s
 export function prunePlaceholders(sessionId: string, photos: Map<string, string | undefined>): void {
   const placeholders = getPlaceholders(sessionId);
   const kept = Object.fromEntries(Object.entries(placeholders).filter(([id, key]) => photos.has(id) && photoKey(photos.get(id)) === key));
-  if (Object.keys(kept).length !== Object.keys(placeholders).length) save(sessionId, kept);
+  if (Object.keys(kept).length === Object.keys(placeholders).length) return;
+  save(sessionId, "placeholders", kept);
+  const times = load(sessionId, "placeholder-times");
+  save(sessionId, "placeholder-times", Object.fromEntries(Object.entries(times).filter(([id]) => id in kept)));
 }

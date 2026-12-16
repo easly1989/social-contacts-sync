@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { RunRecord } from "../../interfaces/api";
+import { setInCache } from "./cache";
+import { photoKey } from "./contacts/model";
+import { getPlaceholders, markPlaceholder, placeholderSetAfter } from "./contacts/placeholders";
 import { undoRun } from "./undo";
 
 function run(): RunRecord {
@@ -126,6 +129,37 @@ test("a kept contact still loses the profile link a run only linked", async () =
   await undoRun(r, () => undefined, { ...target().target, removeLink: async (id, url) => void removed.push(`${id} ${url}`) }, { isKept: () => true });
   assert.deepEqual(removed, ["c/links https://github.com/bea"]);
   assert.equal(r.results[0].undone, true);
+});
+
+test("a photo set by hand after the run stays, its links come off; one set before, or saved without a time, is undone (issue #127)", async () => {
+  delete process.env.SCS_DESKTOP;
+  const session = "undo-127";
+  const url = (id: string) => `https://photos.example/${id}/v0=s100`;
+  const r = run();
+  r.finishedAt = "2026-10-03T10:30:00.000Z";
+  r.results = [
+    { contactId: "c/after", outcome: "added", addedLink: "https://instagram.com/ada" },
+    { contactId: "c/before", outcome: "replaced", hasPrevious: true },
+    { contactId: "c/old", outcome: "added" },
+    { contactId: "c/review", outcome: "added", at: "2026-10-03T11:00:00.000Z" },
+    // A long sync: written at 10:10 and 10:25, a hand upload at 10:20, the run finished at 10:30.
+    { contactId: "c/early", outcome: "added", at: "2026-10-03T10:10:00.000Z" },
+    { contactId: "c/late", outcome: "added", at: "2026-10-03T10:25:00.000Z" },
+  ];
+  markPlaceholder(session, "c/early", url("early"), "2026-10-03T10:20:00.000Z");
+  markPlaceholder(session, "c/late", url("late"), "2026-10-03T10:20:00.000Z");
+  markPlaceholder(session, "c/after", url("after"), "2026-10-04T08:00:00.000Z");
+  markPlaceholder(session, "c/before", url("before"), "2026-10-03T09:00:00.000Z");
+  setInCache(session, "placeholders", { ...getPlaceholders(session), "c/old": photoKey(url("old")) }); // a placeholder saved before the time was kept
+  markPlaceholder(session, "c/review", url("review"), "2026-10-03T10:45:00.000Z"); // after the run finished, before this entry
+  const { calls, target: t } = target();
+  const removed: string[] = [];
+  const undone = await undoRun(r, () => "old", { ...t, removeLink: async (id, u) => void removed.push(`${id} ${u}`) }, { changedSince: (id, since) => placeholderSetAfter(session, id, since) });
+  assert.equal(undone, 4);
+  assert.deepEqual(calls, ["set c/before old", "delete c/old", "delete c/review", "delete c/late"]);
+  assert.deepEqual(removed, ["c/after https://instagram.com/ada"]);
+  assert.deepEqual(r.results.map((x) => [x.undone, x.undoKept]), [[undefined, true], [true, undefined], [true, undefined], [true, undefined], [undefined, true], [true, undefined]]);
+  assert.equal(r.undone, true);
 });
 
 test("an entry that fails is marked and the rest go on; asking again tries it again", async () => {

@@ -11,6 +11,7 @@ import { deleteFromCache, setInCache } from "../cache";
 import * as gapi from "../gapi";
 import { startSync } from "../sync";
 import { setKeptPhoto } from "../contacts/keptPhotos";
+import { markPlaceholder } from "../contacts/placeholders";
 import { getPins, photoHash, setPin } from "../contacts/photoPins";
 import { ReadProfile, saveReads } from "./rereads";
 import { loadProfiles, mergePeople, saveProfiles } from "./store";
@@ -212,6 +213,26 @@ test("a kept photo is never replaced from Find profiles; the links are added (is
   assert.equal(linked.json.photoSet, false);
   assert.equal(google.photos.get("people/ec"), "T0xE");
   assert.deepEqual(google.people.get("people/ec")!.urls, [{ value: "https://instagram.com/elena_conti", type: "profile" }]);
+});
+
+test("History undo leaves a photo set by hand after the run, and still removes the profile link (issue #127)", async (t) => {
+  const { google, call } = await start(t, "profiles-127");
+  await call("POST", "/profiles/scan/start", { network: "instagram", acceptRisk: true });
+  assert.equal((await call("POST", "/profiles/link", { contactId: "people/ec", personId: "instagram:elena_conti", usePhoto: true })).status, 200);
+  const [review] = (await call("GET", "/runs")).json;
+  const handSet = Buffer.from(Date.parse(review.finishedAt) + 1000 + "").toString("base64");
+  google.photos.set("people/ec", handSet);
+  markPlaceholder("profiles-127", "people/ec", "https://photos.example/people/ec/v1=s100", new Date(Date.parse(review.finishedAt) + 1000).toISOString());
+  assert.equal((await call("POST", `/runs/${review.id}/undo`, {})).status, 202);
+  let run = (await call("GET", `/runs/${review.id}`)).json;
+  for (let i = 0; i < 100 && !run.results[0].undoKept; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    run = (await call("GET", `/runs/${review.id}`)).json;
+  }
+  assert.equal(run.results[0].undoKept, true);
+  assert.equal(run.undone, true);
+  assert.equal(google.photos.get("people/ec"), handSet);
+  assert.deepEqual(google.people.get("people/ec")!.urls, []);
 });
 
 test("inbox: a bulk apply reports its own History entries and skips kept photos; Skip all is undone (issue #118)", async (t) => {

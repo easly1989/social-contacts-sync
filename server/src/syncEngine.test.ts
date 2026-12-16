@@ -114,6 +114,8 @@ test("a placeholder is replaced like a missing photo, and keeps the previous one
   const { run, photos } = await runSync(target, [whatsapp], options(), callbacks().callbacks, { shuffle: false });
   assert.deepEqual(writes, [["c/bob", "wa-Bob"]]);
   assert.equal(run.results[0].outcome, "replaced");
+  // The write time, for an undo to tell a photo set by hand after it (issue #127).
+  assert.ok(run.results[0].at && run.results[0].at <= run.finishedAt!);
   assert.deepEqual(photos[0], { photo: "wa-Bob", previous: "old-Bob" });
 });
 
