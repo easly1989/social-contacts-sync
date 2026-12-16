@@ -208,7 +208,8 @@ export async function runSync(
       const existing = contact.hasPhoto ? await target.currentPhoto(contact) : null;
       await callbacks.beforeWrite?.();
       const googleUrl = await target.setPhoto(contact.id, found.photo);
-      Object.assign(result, { outcome: existing ? "replaced" : "added", source: found.source, matchedBy: found.matchedBy, previousPin: contact.pin ?? null });
+      // When the photo was written: an undo leaves a photo set by hand after this (issue #127).
+      Object.assign(result, { at: new Date().toISOString(), outcome: existing ? "replaced" : "added", source: found.source, matchedBy: found.matchedBy, previousPin: contact.pin ?? null });
       Object.assign(kept, { photo: found.photo, previous: existing ?? undefined });
       latest = { name: contact.name, source: found.source, ...(found.network ? { network: found.network } : {}), ...(pinned ? { pinned } : {}) };
       return googleUrl;

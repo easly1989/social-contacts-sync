@@ -131,7 +131,7 @@ export interface ContactResult {
   profiles?: { url: string; network: string; added?: boolean }[];
   /** The source the photo followed before (none: null); undo puts it back. Absent in runs before issue #84. */
   previousPin?: PhotoPin | null;
-  /** Review entries: when the decision was made. */
+  /** When the photo was written (a sync) or the decision made (Review). Absent in older runs: an undo uses when the run finished. */
   at?: string;
 }
 

@@ -48,7 +48,7 @@ test("Last sync strip: Undo all asks inside the app, then undoes the whole sync 
   const dialog = confirmDialog(page);
   // What goes back, in the numbers of the button and the counter; Cancel has the focus, and the confirm button is a plain one.
   await expect(dialog).toContainText(/Sync of .*: 6 added photos removed, 1 replaced photo restored\./);
-  await expect(dialog).toContainText("Photos you marked as kept, or set by hand since, stay as they are. This can't be undone again. Nothing changes until you confirm.");
+  await expect(dialog).toContainText("Photos you marked as kept, or set by hand after the sync, stay as they are. This can't be undone again. Nothing changes until you confirm.");
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
   await expect(dialog.getByRole("button", { name: "Undo 7 changes" })).not.toHaveClass(/btn-error|btn-primary/);
   await screenshot(page, "52-undo-confirm");
@@ -296,17 +296,17 @@ test("desktop: a finished sync with the window out of focus sends a system notif
   await expect.poll(sent).toEqual([{ title: "Sync finished", body: "3 photos applied · 2 in review" }]);
 });
 
-test("photos kept or set by hand since stay: the undo skips them, the counter still ends at N and the strip says so", async ({ page }) => {
+test("photos kept or set by hand after the sync stay: the undo skips them, the counter still ends at N and the strip says so", async ({ page }) => {
   backend.undoKeptIds = ["c/0", "c/1"];
   await page.goto("/app");
   await strip(page).getByRole("button", { name: "Undo all" }).click();
-  await expect(confirmDialog(page)).toContainText("Photos you marked as kept, or set by hand since, stay as they are.");
+  await expect(confirmDialog(page)).toContainText("Photos you marked as kept, or set by hand after the sync, stay as they are.");
   await confirmDialog(page).getByRole("button", { name: "Undo 7 changes" }).click();
-  await expect(strip(page)).toContainText("5 undone, 2 left as they are because you kept or changed them");
+  await expect(strip(page)).toContainText("5 undone, 2 left as they are because you kept them or set them by hand after the sync");
   await expect(strip(page).getByTestId("last-sync-undone")).toBeVisible();
   await expect(strip(page).getByRole("alert")).toHaveCount(0);
   await expect(strip(page).getByRole("button", { name: "Undo all" })).toHaveCount(0);
-  await expect(page.getByTestId("announcer")).toContainText("Undo finished. 5 undone, 2 left as they are because you kept or changed them");
+  await expect(page.getByTestId("announcer")).toContainText("Undo finished. 5 undone, 2 left as they are because you kept them or set them by hand after the sync");
 });
 
 test("a change that couldn't be undone is said, not hidden, and Undo all tries it again", async ({ page }) => {
