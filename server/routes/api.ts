@@ -113,6 +113,7 @@ router.get("/status", async (req: Request, res: Response) => {
     enforcePayments,
     desktop: desktopMode,
     whatsappStarting: Boolean(whatsappClient) && !whatsappConnected,
+    whatsappQr: Boolean(whatsappClient) && !whatsappConnected && getFromCache(req.sessionID, "whatsapp_qr") !== undefined,
     whatsappSaved: hasSavedWhatsAppSession(),
     googleConfigured,
     setupDone: setupDone({ googleConfigured, sourceLinked }),

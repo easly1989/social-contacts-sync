@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { Check, CircleDashed, Info } from "lucide-vue-next";
 
 import SettingsCard from "./SettingsCard.vue";
@@ -24,15 +24,19 @@ async function unlink(): Promise<void> {
 // Linking WhatsApp here (the wizard is only for the first run): the QR code
 // shows in place, then the status is watched until WhatsApp reports in.
 const linking = ref(false);
+// A start that WhatsApp answers with a QR code (the saved link was deleted after a start that timed out, or the phone dropped it) shows the code here too, not a "Reconnecting" that never ends.
+const needsQr = computed(() => Boolean(isDesktop.value && status.value?.whatsappStarting && status.value.whatsappQr));
 let poll: number | undefined;
+let gone = false;
 function watchWhatsApp(): void {
+  if (gone) return;
   window.clearInterval(poll);
   poll = window.setInterval(async () => {
     status.value = await api.status();
     if (status.value.whatsappConnected) {
       window.clearInterval(poll);
       linking.value = false;
-    }
+    } else if (!linking.value && !status.value.whatsappStarting) window.clearInterval(poll);
   }, 2000);
 }
 
@@ -42,9 +46,14 @@ const logins = ref<ProfileScanState[]>([]);
 
 onMounted(async () => {
   status.value = await api.status();
+  // A start in progress: watch it, so the card turns into the QR code, or into Connected, by itself.
+  if (status.value.whatsappStarting) watchWhatsApp();
   if (isDesktop.value) logins.value = await api.socialLogins().catch(() => []);
 });
-onUnmounted(() => window.clearInterval(poll));
+onUnmounted(() => {
+  gone = true;
+  window.clearInterval(poll);
+});
 </script>
 
 <template>
@@ -59,17 +68,17 @@ onUnmounted(() => window.clearInterval(poll));
         <span class="badge badge-soft badge-success badge-sm">{{ $t("dashboard.connected") }}</span>
         <button v-if="isDesktop" type="button" class="btn btn-ghost btn-sm" :disabled="unlinking" @click="unlink">{{ $t("setup.sources.unlink") }}</button>
       </template>
-      <span v-else-if="status?.whatsappStarting" class="badge badge-ghost badge-sm">{{ $t("setup.sources.reconnecting") }}</span>
+      <span v-else-if="status?.whatsappStarting && !needsQr" class="badge badge-ghost badge-sm">{{ $t("setup.sources.reconnecting") }}</span>
       <button v-else-if="status && isDesktop && !linking" type="button" class="btn btn-sm" @click="linking = true">{{ $t("dashboard.connect") }}</button>
       <router-link v-else-if="status && !isDesktop" to="/whatsapp" class="btn btn-sm">{{ $t("dashboard.connect") }}</router-link>
-      <div v-if="linking && !status?.whatsappConnected" class="flex w-full flex-wrap items-start gap-5 rounded-xl border border-base-300 p-4" data-testid="settings-whatsapp-link">
+      <div v-if="(linking || needsQr) && !status?.whatsappConnected" class="flex w-full flex-wrap items-start gap-5 rounded-xl border border-base-300 p-4" data-testid="settings-whatsapp-link">
         <WhatsAppLink :size="180" @connecting="watchWhatsApp" />
         <ol class="min-w-[12rem] flex-1 list-inside list-decimal space-y-1 text-sm text-base-content/70">
           <li>{{ $t("whatsapp.step1") }}</li>
           <li>{{ $t("whatsapp.step2") }}</li>
           <li>{{ $t("whatsapp.step3") }}</li>
         </ol>
-        <button type="button" class="btn btn-ghost btn-sm" @click="linking = false">{{ $t("common.cancel") }}</button>
+        <button v-if="!needsQr" type="button" class="btn btn-ghost btn-sm" @click="linking = false">{{ $t("common.cancel") }}</button>
       </div>
     </div>
     <div class="flex flex-wrap items-center gap-3 py-4">
