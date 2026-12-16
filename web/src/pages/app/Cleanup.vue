@@ -24,6 +24,8 @@ const { locale, t } = useI18n();
 const scan = ref<CleanupScan | null>();
 const scanning = ref(false);
 const scanError = ref<string>();
+/** The server refused a second scan: a note, not a failure. */
+const scanBusy = ref(false);
 const tab = ref<Tab>("duplicates");
 /** The group open in the merge table, and the contact the duplicates table chose to keep. */
 const reviewing = ref<{ groupId: string; keepId: string }>();
@@ -66,6 +68,7 @@ const scanText = computed(() => {
 async function runScan(): Promise<void> {
   scanning.value = true;
   scanError.value = undefined;
+  scanBusy.value = false;
   scanProgress.value = null;
   scanStartedAt.value = Date.now();
   announce(t("cleanup.scanStarting"));
@@ -80,7 +83,8 @@ async function runScan(): Promise<void> {
     syncSummary();
   } catch (e) {
     // Another scan of this session is still running: its counter is the one on the page.
-    scanError.value = t(e instanceof ApiError && e.status === 409 ? "inbox.busy" : "cleanup.scanError");
+    scanBusy.value = e instanceof ApiError && e.status === 409;
+    scanError.value = t(scanBusy.value ? "cleanup.scanBusy" : "cleanup.scanError");
   }
   window.clearInterval(scanPoll);
   scanning.value = false;
@@ -249,7 +253,7 @@ onUnmounted(() => window.clearInterval(scanPoll));
       <div class="mx-auto grid size-14 place-items-center rounded-2xl bg-secondary/10 text-secondary"><Sparkles class="size-7" /></div>
       <h2 class="mt-5 text-lg font-semibold">{{ $t("cleanup.introTitle") }}</h2>
       <p class="mt-2 text-sm text-base-content/70">{{ $t("cleanup.introText") }}</p>
-      <p v-if="scanError" class="mt-4 text-sm text-error">{{ scanError }}</p>
+      <p v-if="scanError" class="mt-4 text-sm" :class="scanBusy ? 'text-base-content/60' : 'text-error'">{{ scanError }}</p>
       <button type="button" class="btn btn-primary mt-6" :disabled="scanning" @click="runScan">
         <RefreshCw class="size-4" :class="{ 'animate-spin motion-reduce:animate-none': scanning }" />
         {{ scanning ? $t("cleanup.scanning") : $t("cleanup.scan") }}
@@ -261,7 +265,7 @@ onUnmounted(() => window.clearInterval(scanPoll));
       <div v-if="scanning" class="mb-4 rounded-box border border-base-300 bg-base-100 p-4">
         <WaitProgress :done="scanProgress?.read ?? 0" :total="scanTotal" :started-at="scanStartedAt" :no-estimate="noScanEstimate" :text="scanText" />
       </div>
-      <div v-if="scanError" class="alert alert-error mb-4 text-sm" role="alert">{{ scanError }}</div>
+      <div v-if="scanError" class="alert mb-4 text-sm" :class="{ 'alert-error': !scanBusy }" :role="scanBusy ? 'status' : 'alert'">{{ scanError }}</div>
       <div v-if="done" class="alert mb-4 text-sm" :class="done.undone ? '' : 'alert-success alert-soft'" role="status">
         <CircleCheck class="size-4" />
         <!-- While the undo runs, its count takes the place of the message: the banner keeps its size. -->

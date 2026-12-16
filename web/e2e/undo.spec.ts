@@ -306,7 +306,7 @@ test("photos marked as kept stay: the undo skips them, the counter still ends at
   await expect(strip(page).getByTestId("last-sync-undone")).toBeVisible();
   await expect(strip(page).getByRole("alert")).toHaveCount(0);
   await expect(strip(page).getByRole("button", { name: "Undo all" })).toHaveCount(0);
-  await expect(page.getByTestId("announcer")).toContainText("Undo finished. 7 of 7 changes put back.");
+  await expect(page.getByTestId("announcer")).toContainText("Undo finished. 5 undone, 2 left as they are because you kept them");
 });
 
 test("a change that couldn't be undone is said, not hidden, and Undo all tries it again", async ({ page }) => {
@@ -341,7 +341,40 @@ test("two duplicate scans don't share a counter: the second is refused with the 
   await page.route("**/api/cleanup/scan", (route) => route.fulfill({ status: 409, json: { error: "busy" } }));
   await page.goto("/app/cleanup");
   await page.getByRole("button", { name: "Scan my contacts" }).click();
-  await expect(page.getByText("A sync, an undo or another bulk action is still running")).toBeVisible();
+  await expect(page.getByText("A scan is already running.")).toBeVisible();
+  // A note, not an alarm.
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("a single row undo the server fails on ends, says so, and frees the other Undo buttons", async ({ page }) => {
+  backend.undoFailIds = ["c/3"];
+  await page.goto(`/app/history/${backend.runs[0].id}`);
+  const row = (name: RegExp) => page.getByRole("row", { name });
+  await row(/Luca Romano/).getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("alert")).toHaveText("1 change couldn't be undone. Undo all tries it again.");
+  await expect(row(/Marco Rossi/).getByRole("button", { name: "Undo" })).toBeEnabled();
+  await expect(row(/Luca Romano/).getByRole("button", { name: "Undo" })).toBeEnabled();
+});
+
+test("a single row undo while the server is busy says why, without an unhandled error", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  backend.undoBusy = true;
+  await page.goto(`/app/history/${backend.runs[0].id}`);
+  await page.getByRole("row", { name: /Marco Rossi/ }).getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "still running. Try again when it ends." })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("row", { name: /Marco Rossi/ }).getByRole("button", { name: "Undo" })).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
+test("closing the Undo question gives the focus back to the button that opened it", async ({ page }) => {
+  backend.cleanupActions = [{ id: "batch-1", kind: "mergeBatch", at: "2026-10-03T12:20:00.000Z", title: "3", contacts: 6 }];
+  await page.goto("/app/history");
+  const trigger = page.getByTestId("cleanup-history").getByRole("button", { name: "Undo" });
+  await trigger.click();
+  await page.getByTestId("undo-confirm").getByRole("button", { name: "Cancel" }).click();
+  await expect(trigger).toBeFocused();
 });
 
 test("an undo that stops moving says it is still going, not that it finished", async ({ page }) => {

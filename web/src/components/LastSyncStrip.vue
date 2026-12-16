@@ -9,7 +9,7 @@ import { api } from "../api";
 import { undoing as bulkUndoing } from "../bulkState";
 import { number, relativeTime } from "../format";
 import { running } from "../runState";
-import { runUndo, runUndoShort, undoable, undoShortText, undoWholeRun } from "../runUndo";
+import { keptSummary, runUndo, runUndoShort, undoable, undoShortText, undoWholeRun } from "../runUndo";
 import { RunRecord } from "../../../interfaces/api";
 
 // The last sync, with its one-click "Undo all" (issue #121, mockup D): on the Dashboard, and in the sync summary (`compact`: only the buttons, the tiles above have the numbers).
@@ -53,7 +53,7 @@ const details = computed(() => {
   const c = record.value?.counters;
   if (!c) return [];
   return [
-    keptLeft.value ? { text: t("lastSync.keptLeft", { done: number(undoneCount.value, locale.value), kept: number(keptLeft.value, locale.value) }) } : undefined,
+    keptLeft.value ? { text: keptSummary(undoneCount.value, keptLeft.value) } : undefined,
     c.queued && !record.value!.undone ? { text: t("lastSync.toReview", { count: number(c.queued, locale.value) }), to: "/app/sync?step=review" } : undefined,
     c.errors ? { text: t("lastSync.errors", { count: number(c.errors, locale.value) }, c.errors) } : undefined,
     { text: relativeTime(record.value!.startedAt, locale.value) },
@@ -61,6 +61,8 @@ const details = computed(() => {
 });
 // A sync, another undo or a bulk action in Review writes the same contacts: the server refuses a second one, so the button waits.
 const blocked = computed(() => running.value || Boolean(bulkUndoing.value) || Boolean(runUndo.value));
+// The server's "busy" note goes when what was running ends.
+watch(blocked, (now, before) => before && !now && error.value?.busy && (error.value = undefined));
 // Muted, never an alarm: it ends by itself, and the button turns on with it. Says what it waits for when that is known.
 const hint = computed(() =>
   !mine.value && left.value && blocked.value ? `${t(running.value ? "lastSync.blockedSync" : "lastSync.blockedUndo")} ${t("lastSync.blockedAuto")}` : error.value?.busy ? error.value.message : ""

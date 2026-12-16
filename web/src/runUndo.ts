@@ -27,6 +27,12 @@ export function undoSummary(record: RunRecord): { count: number; added: number; 
   };
 }
 
+/** "5 undone, 2 left as they are because you kept them": what an undo did when some photos are kept. */
+export function keptSummary(done: number, kept: number): string {
+  const { t } = i18n.global;
+  return `${t("lastSync.undoneN", { count: done }, done)}, ${t("lastSync.keptN", { count: kept }, kept)}`;
+}
+
 /** `record`: the run as the last poll read it, so the pages showing it don't ask again. */
 export const runUndo = ref<{ runId: string; done: number; total: number; startedAt: number; record: RunRecord }>();
 
@@ -57,12 +63,13 @@ export async function undoWholeRun(record: RunRecord): Promise<{ message: string
   runUndoShort.value = undefined;
   runUndo.value = { runId: record.id, done: 0, total, startedAt, record };
   announce(i18n.global.t("wait.undoing"));
-  void follow(record.id, total, startedAt);
+  void follow(record.id, total, startedAt, record.results.filter((r) => r.undoKept).length);
   return undefined;
 }
 
-async function follow(runId: string, total: number, startedAt: number): Promise<void> {
+async function follow(runId: string, total: number, startedAt: number, keptBefore: number): Promise<void> {
   let done = 0;
+  let kept = 0;
   let pending = total;
   let stalled = 0;
   // Entries the server marked as failed are handled for now: the loop ends when nothing else is left to try.
@@ -75,6 +82,7 @@ async function follow(runId: string, total: number, startedAt: number): Promise<
       const now = Math.max(0, total - left.length);
       stalled = now > done || pending === 0 ? 0 : stalled + 1;
       done = now;
+      kept = fresh.results.filter((r) => r.undoKept).length - keptBefore;
       runUndo.value = { runId, done, total, startedAt, record: fresh };
     } else stalled++;
   }
@@ -84,5 +92,5 @@ async function follow(runId: string, total: number, startedAt: number): Promise<
   if (short > 0) runUndoShort.value = { runId, count: short, stalled: unfinished ? { done, total } : undefined };
   runUndo.value = undefined;
   const t = i18n.global.t;
-  void notifyDone(t(unfinished ? "notify.undoStill" : short > 0 ? "notify.undoIncomplete" : "notify.undoDone"), t("notify.undoBody", { done, total }));
+  void notifyDone(t(unfinished ? "notify.undoStill" : short > 0 ? "notify.undoIncomplete" : "notify.undoDone"), kept > 0 ? keptSummary(done - kept, kept) : t("notify.undoBody", { done, total }));
 }

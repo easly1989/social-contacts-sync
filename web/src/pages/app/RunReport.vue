@@ -12,9 +12,9 @@ import RunUndoConfirm from "../../components/RunUndoConfirm.vue";
 import SourceBadge from "../../components/SourceBadge.vue";
 import StatTile from "../../components/StatTile.vue";
 import WaitProgress from "../../components/WaitProgress.vue";
-import { api, withGoogleDetail } from "../../api";
+import { api, ApiError, withGoogleDetail } from "../../api";
 import { dateTime, duration, number } from "../../format";
-import { runUndo, runUndoShort, undoable as stillUndoable, undoShortText, undoWholeRun } from "../../runUndo";
+import { keptSummary, runUndo, runUndoShort, undoable as stillUndoable, undoShortText, undoWholeRun } from "../../runUndo";
 import { ContactResult, LinkLookup, ProfileReadsReport, RunRecord } from "../../../../interfaces/api";
 
 // Mockup 3.4 in issue #8.
@@ -75,13 +75,16 @@ async function load(): Promise<void> {
 function watchUndo(indexes?: number[]): void {
   undoing.value = true;
   window.clearInterval(poll);
-  const settled = () =>
-    !undoable.value || (indexes ?? []).length > 0 && indexes!.every((i) => run.value?.results[i]?.undone || run.value?.results[i]?.undoKept);
+  // An entry the server marked as failed is settled too: it says so and can be tried again.
+  const handled = (i: number) => run.value?.results[i]?.undone || run.value?.results[i]?.undoKept || run.value?.results[i]?.undoFailed;
+  const settled = () => !undoable.value || ((indexes ?? []).length > 0 && indexes!.every(handled));
   const check = async () => {
     await load();
     if (settled()) {
       undoing.value = false;
       window.clearInterval(poll);
+      const failed = (indexes ?? []).filter((i) => run.value?.results[i]?.undoFailed).length;
+      if (failed) undoError.value = { message: t("lastSync.undoCouldNot", { count: number(failed, locale.value) }, failed), busy: false };
     }
   };
   void check();
@@ -109,7 +112,14 @@ async function undoAll(): Promise<void> {
 }
 
 async function undoOne(index: number): Promise<void> {
-  await api.undo(runId, [index]);
+  undoError.value = undefined;
+  try {
+    await api.undo(runId, [index]);
+  } catch (e) {
+    const busy = e instanceof ApiError && e.status === 409;
+    undoError.value = { message: t(busy ? "lastSync.blockedUnknown" : "lastSync.undoFailed"), busy };
+    return;
+  }
   watchUndo([index]);
 }
 
@@ -190,7 +200,7 @@ onUnmounted(() => window.clearInterval(poll));
         />
         <p v-if="undoError?.busy" class="w-full text-xs text-base-content/60" role="status">{{ undoError.message }}</p>
         <p v-else-if="undoError || short" class="w-full text-xs text-error" role="alert">{{ undoError?.message || undoShortText(short!) }}</p>
-        <p v-if="keptLeft" class="w-full text-xs text-base-content/70">{{ $t("lastSync.keptLeft", { done: number(run.results.filter((x) => x.undone).length, locale), kept: number(keptLeft, locale) }) }}</p>
+        <p v-if="keptLeft" class="w-full text-xs text-base-content/70">{{ keptSummary(run.results.filter((x) => x.undone).length, keptLeft) }}</p>
       </section>
 
       <div v-if="review" class="grid grid-cols-2 gap-4 lg:grid-cols-4">

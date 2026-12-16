@@ -43,15 +43,12 @@ export async function undoRun(
   for (const index of indexes) {
     const result = run.results[index];
     if (!result || result.undone || result.undoKept || !undoable(result)) continue;
-    const previous = result.outcome === "replaced" ? previousPhoto(index) : undefined;
-    if (result.outcome === "replaced" && !previous) continue; // nothing to restore
-    if (result.outcome !== "linked" && options.isKept?.(result.contactId)) {
-      result.undoKept = true;
-      options.onUndone?.();
-      continue;
-    }
     try {
-      if (result.outcome !== "linked") {
+      const previous = result.outcome === "replaced" ? previousPhoto(index) : undefined;
+      if (result.outcome === "replaced" && !previous) continue; // nothing to restore
+      // A kept photo stays as it is, but the profile links the entry saved still come off.
+      const kept = result.outcome !== "linked" && Boolean(options.isKept?.(result.contactId));
+      if (result.outcome !== "linked" && !kept) {
         await options.beforeWrite?.();
         if (previous) await target.setPhoto(result.contactId, previous);
         else await target.deletePhoto(result.contactId);
@@ -60,15 +57,18 @@ export async function undoRun(
         target.restorePin?.(result.contactId, pin && pin.source === result.source && pin.matchedBy === result.matchedBy ? null : pin);
       }
       for (const url of [result.addedLink, ...(result.profiles ?? []).filter((p) => p.added).map((p) => p.url)]) if (url) await target.removeLink?.(result.contactId, url);
+      if (kept) result.undoKept = true;
+      else {
+        result.undone = true;
+        target.afterUndo?.(result);
+        undone++;
+      }
     } catch (e) {
       console.error(`Undoing ${result.contactId} failed:`, e);
+      delete result.undone;
+      delete result.undoKept;
       result.undoFailed = true;
-      options.onUndone?.();
-      continue;
     }
-    result.undone = true;
-    target.afterUndo?.(result);
-    undone++;
     options.onUndone?.();
   }
   if (run.results.every((r) => r.undone || r.undoKept || !undoable(r))) run.undone = true;

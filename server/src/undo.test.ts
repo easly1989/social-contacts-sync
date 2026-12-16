@@ -150,3 +150,36 @@ test("an entry that fails is marked and the rest go on; asking again tries it ag
   assert.equal(r.results[0].undone, true);
   assert.equal(r.undone, true);
 });
+
+test("a kept contact's photo stays but the links its entry saved come off", async () => {
+  const r = run();
+  r.mode = "session";
+  r.results = [{ contactId: "c/kept", outcome: "replaced", hasPrevious: true, addedLink: "https://github.com/ada", profiles: [{ url: "https://instagram.com/ada", network: "Instagram", added: true }, { url: "https://x.com/ada", network: "X" }] }];
+  const { calls, target: t } = target();
+  const unlinked: string[] = [];
+  const pins: unknown[] = [];
+  const reviewed: string[] = [];
+  await undoRun(r, () => "old", { ...t, removeLink: async (id, url) => void unlinked.push(`${id} ${url}`), restorePin: (_id, p) => void pins.push(p), afterUndo: (x) => void reviewed.push(x.contactId) }, { isKept: () => true });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(pins, []);
+  assert.deepEqual(unlinked, ["c/kept https://github.com/ada", "c/kept https://instagram.com/ada"]);
+  assert.equal(r.results[0].undoKept, true);
+  assert.equal(r.results[0].undone, undefined);
+  assert.deepEqual(reviewed, []);
+});
+
+test("a throw anywhere in an entry, the kept check and the review hook included, marks that entry and goes on", async () => {
+  const silence = console.error;
+  console.error = () => {};
+  try {
+    const r = run();
+    const { calls, target: t } = target();
+    await undoRun(r, () => "old", { ...t, afterUndo: (x) => { if (x.contactId === "c/added") throw new Error("review store broke"); } }, { isKept: (id) => { if (id === "c/replaced") throw new Error("kept store broke"); return false; } });
+    assert.equal(r.results[0].undoFailed, true);
+    assert.equal(r.results[0].undone, undefined);
+    assert.equal(r.results[1].undoFailed, true);
+    assert.deepEqual(calls, ["delete c/added"]);
+  } finally {
+    console.error = silence;
+  }
+});
