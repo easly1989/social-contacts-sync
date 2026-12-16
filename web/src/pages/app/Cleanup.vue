@@ -79,9 +79,9 @@ async function onBatchMerged(result: MergeBatchResult): Promise<void> {
   await refreshScan();
 }
 
-async function onBatchFailed(e: unknown): Promise<void> {
+async function onBatchFailed(e: unknown, merged?: string): Promise<void> {
   batch.value = undefined;
-  const actionId = e instanceof ApiError && typeof e.body?.actionId === "string" ? e.body.actionId : undefined;
+  const actionId = (e instanceof ApiError && typeof e.body?.actionId === "string" ? e.body.actionId : undefined) ?? merged;
   actionError.value = withGoogleDetail(t("cleanup.batchError"), e);
   if (actionId) done.value = { message: t("cleanup.batchPartial"), undoneMessage: t("cleanup.batchUndone"), actionId };
   await refreshScan();
@@ -348,6 +348,6 @@ onMounted(async () => {
     <CleanupDialog v-if="reviewed" wide labelledby="merge-panel-title" @close="reviewing = undefined">
       <MergePanel :group="reviewed" :contacts="scan!.contacts" :keep="reviewing!.keepId" @merged="onMerged" @not-duplicates="notDuplicates" @skip="reviewing = undefined" />
     </CleanupDialog>
-    <MergePreview v-if="batch && scan" :groups="batch" :scan="scan" @close="batch = undefined" @merged="onBatchMerged" @failed="onBatchFailed" />
+    <MergePreview v-if="batch && scan" :groups="batch" :scan="scan" @close="batch = undefined" @merged="onBatchMerged" @failed="(e, id) => onBatchFailed(e, id)" />
   </AppShell>
 </template>

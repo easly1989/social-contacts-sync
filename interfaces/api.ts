@@ -300,6 +300,8 @@ export interface CleanupContact {
   hasPhoto: boolean;
   photoUrl?: string;
   updatedAt?: string;
+  /** Nicknames, events, relations or other entries a merge doesn't carry over from a removed contact. */
+  hasMoreData?: boolean;
 }
 
 export type DuplicateReason = "phone" | "email" | "name";
@@ -367,13 +369,15 @@ export interface MergeBatchRequest {
   groups: { groupId: string; keepId: string }[];
   /** Only count what would change. */
   dryRun?: boolean;
+  /** Adds the groups to a batch an earlier request started, so one Undo covers them all. */
+  actionId?: string;
 }
 
 export interface MergeBatchPreview {
   groups: number;
   /** Contacts deleted. */
   removed: number;
-  /** Values of name, company, birthday and photo that a removed contact had and the kept one doesn't. */
+  /** Values of name, company, birthday and photo that a removed contact had and the kept one doesn't, and removed contacts with entries a merge doesn't carry over. */
   fieldsLost: number;
   /** The groups that lose something. */
   lost: { groupId: string; fields: number }[];

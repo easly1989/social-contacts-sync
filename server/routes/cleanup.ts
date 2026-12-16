@@ -4,15 +4,21 @@ import { CountryCode } from "libphonenumber-js";
 
 import { CleanupScan, CleanupSummary, DuplicateGroup, MergeBatchPreview, MergeBatchRequest, MergeBatchResult, MergeRequest } from "../../interfaces/api";
 import { deleteFromCache, getFromCache, setInCache } from "../src/cache";
+import { getKeptPhotos } from "../src/contacts/keptPhotos";
+import { getPlaceholders, isPlaceholder } from "../src/contacts/placeholders";
 import { OAuth2Client } from "../src/gapi";
 import { inferRegion } from "../src/phone";
 import { googleRateLimiter } from "../src/sync";
 import { defaultMergeRequest, fieldsLost, sharedNumbersOf } from "../src/cleanup/batch";
 import { editNumbers, undoEdits, withCountryCodes, withoutNumber } from "../src/cleanup/edits";
 import { executeMerge, MergeBackup, MergeError, undoMerge } from "../src/cleanup/merge";
+import { carryPhotoMarks, photoMarksOf, restorePhotoMarks } from "../src/cleanup/photoMarks";
 import { ContactsApi, peopleContactsApi, toCleanupContact } from "../src/cleanup/people";
 import { groupId, pairKey, scanContacts } from "../src/cleanup/scan";
 import { CleanupAction, getAction, getPrefs, getScan, listActions, saveAction, savePrefs, setScan } from "../src/cleanup/store";
+
+/** Groups one merge_batch request may hold: Google takes about 40 writes a minute from us, so a request lasts about a minute. */
+export const maxBatchGroups = 20;
 
 // Clean up: scan, merge duplicates, history of merges with undo (issue #28).
 export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi = peopleContactsApi, newLimiter: () => RateLimiter = googleRateLimiter): express.Router {
@@ -134,8 +140,8 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
     res.send({ marked, removed, summary: summary(scan) });
   });
 
-  /** The scan without a merged group and the contacts it deleted. */
-  async function applyMerge(api: ContactsApi, scan: CleanupScan, group: DuplicateGroup, backup: MergeBackup): Promise<void> {
+  /** The scan without a merged group and the contacts it deleted; the photo marks follow the photo. */
+  async function applyMerge(api: ContactsApi, sessionId: string, scan: CleanupScan, group: DuplicateGroup, request: MergeRequest, backup: MergeBackup): Promise<void> {
     const deleted = new Set(backup.steps.deleted);
     scan.duplicates = scan.duplicates.filter((g) => g !== group);
     scan.sharedNumbers = scan.sharedNumbers
@@ -144,6 +150,7 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
     scan.missingCountryCode = scan.missingCountryCode.filter((m) => !deleted.has(m.contactId));
     deleted.forEach((id) => delete scan.contacts[id]);
     scan.contacts[backup.keptId] = toCleanupContact(await api.get(backup.keptId));
+    carryPhotoMarks(sessionId, request, backup, scan.contacts[backup.keptId].photoUrl);
   }
 
   router.post("/cleanup/merge", async (req: Request, res: Response) => {
@@ -166,7 +173,8 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
       contacts: group.contactIds.length,
       backup: { people: [], photos: [], keptId: request.keepId, steps: { updated: false, photo: false, deleted: [] } },
     };
-    const save = (backup: MergeBackup) => saveAction(sessionId, { ...action, backup });
+    const marks = photoMarksOf(sessionId, group.contactIds);
+    const save = (backup: MergeBackup) => saveAction(sessionId, { ...action, backup: Object.assign(backup, { marks }) });
     setInCache(sessionId, "cleanup_busy", true);
     try {
       const backup = await executeMerge(api, group.contactIds, request, {
@@ -175,7 +183,7 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
         save,
       });
       action.backup = backup;
-      await applyMerge(api, scan, group, backup);
+      await applyMerge(api, sessionId, scan, group, request, backup);
       res.send({ actionId: action.id, summary: summary(scan) });
     } catch (e) {
       if (e instanceof MergeError) return res.status(e.code === "changed_since_scan" ? 409 : 400).send({ error: e.code });
@@ -190,7 +198,8 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
     }
   });
 
-  // Many groups at once (issue #120), each merged as MergePanel starts out, saved as one history entry.
+  // Many groups at once (issue #120), each merged as MergePanel starts out. The web page sends them in
+  // chunks of `maxBatchGroups` at most, each adding to the same history entry (`actionId`).
   router.post("/cleanup/merge_batch", async (req: Request, res: Response) => {
     if (!jsonOnly(req, res)) return;
     const api = google(req, res);
@@ -200,8 +209,16 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
     const asked = Array.isArray(request?.groups) ? request.groups : [];
     const groups = groupsOf(scan, { groupIds: asked.map((g) => g?.groupId) });
     if (!scan || !groups) return res.status(404).send({ error: "not_found" });
-    const plans = groups.map((group) => ({ group, request: defaultMergeRequest(group, scan.contacts, String(asked.find((a) => a.groupId === group.id)?.keepId)) }));
-    if (plans.some((p) => !p.group.contactIds.includes(p.request.keepId))) return res.status(400).send({ error: "invalid_request" });
+    const keepOf = (group: DuplicateGroup) => String(asked.find((a) => a.groupId === group.id)?.keepId);
+    if (groups.some((g) => !g.contactIds.includes(keepOf(g)))) return res.status(400).send({ error: "invalid_request" });
+    if (!request.dryRun && asked.length > maxBatchGroups) return res.status(400).send({ error: "too_many_groups" });
+
+    const sessionId = req.sessionID;
+    const kept = getKeptPhotos(sessionId);
+    const placeholders = getPlaceholders(sessionId);
+    // A kept photo stays over any other; a photo uploaded by hand gives way to a real one.
+    const photoRank = (id: string) => (kept.has(id) ? 0 : isPlaceholder(placeholders, id, scan.contacts[id]?.photoUrl) ? 2 : 1);
+    const plans = groups.map((group) => ({ group, request: defaultMergeRequest(group, scan.contacts, keepOf(group), photoRank) }));
 
     if (request.dryRun) {
       const lost = plans.map((p) => ({ groupId: p.group.id, fields: fieldsLost(p.group, scan.contacts, p.request) })).filter((l) => l.fields > 0);
@@ -213,56 +230,65 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
       };
       return res.send(preview);
     }
-    if (getFromCache(req.sessionID, "cleanup_busy")) return res.status(409).send({ error: "busy" });
+    if (getFromCache(sessionId, "cleanup_busy")) return res.status(409).send({ error: "busy" });
 
-    const sessionId = req.sessionID;
-    const action: CleanupAction & { kind: "mergeBatch" } = {
-      id: actionId("merge-batch"),
-      kind: "mergeBatch",
-      at: new Date().toISOString(),
-      title: "0",
-      contacts: 0,
-      // Shown as incomplete until the last group is done: a dropped connection leaves it so.
-      incomplete: true,
-      backup: { merges: [] },
-    };
+    let action: CleanupAction & { kind: "mergeBatch" };
+    if (request.actionId) {
+      const earlier = getAction(sessionId, request.actionId);
+      if (earlier?.kind !== "mergeBatch" || earlier.undone) return res.status(404).send({ error: "not_found" });
+      action = earlier;
+    } else {
+      action = { id: actionId("merge-batch"), kind: "mergeBatch", at: new Date().toISOString(), title: "0", contacts: 0, backup: { merges: [] } };
+    }
+    // Shown as incomplete until the chunk is done: a dropped connection leaves it so.
+    action.incomplete = true;
+    const lastGroup = () => action.backup.merges.length - 1;
     const limiter = newLimiter();
     const skipped: MergeBatchResult["skipped"] = [];
     let merged = 0;
     let removed = 0;
+    let current: { group: DuplicateGroup; backup?: MergeBackup } | undefined;
     setInCache(sessionId, "cleanup_busy", true);
     try {
       for (const { group, request: groupRequest } of plans) {
-        let backup: MergeBackup | undefined;
+        current = { group };
         try {
           // About one write per contact of the group.
           for (let i = 0; i < group.contactIds.length; i++) await limiter.removeTokens(1);
+          const marks = photoMarksOf(sessionId, group.contactIds);
           const done = await executeMerge(api, group.contactIds, groupRequest, {
             region: (scan.region as CountryCode | undefined) ?? undefined,
             expectedUpdates: Object.fromEntries(group.contactIds.map((id) => [id, scan.contacts[id]?.updatedAt])),
             save: (b) => {
-              if (b !== backup) action.backup.merges.push((backup = b));
-              saveAction(sessionId, action);
+              if (b !== current!.backup) {
+                b.marks = marks;
+                action.backup.merges.push((current!.backup = b));
+              }
+              saveAction(sessionId, action, lastGroup());
             },
           });
-          await applyMerge(api, scan, group, done);
+          await applyMerge(api, sessionId, scan, group, groupRequest, done);
           merged += 1;
           removed += done.steps.deleted.length;
-          action.title = String(merged);
+          action.title = String(Number(action.title) + 1);
           action.contacts += group.contactIds.length;
-          saveAction(sessionId, action);
+          saveAction(sessionId, action, lastGroup());
+          current = undefined;
         } catch (e) {
           if (!(e instanceof MergeError)) throw e;
           skipped.push({ groupId: group.id, error: e.code });
         }
       }
       delete action.incomplete;
-      if (merged) saveAction(sessionId, action);
-      res.send({ actionId: merged ? action.id : undefined, merged, removed, skipped, summary: summary(scan) } satisfies MergeBatchResult);
+      if (action.backup.merges.length) saveAction(sessionId, action, lastGroup());
+      res.send({ actionId: action.backup.merges.length ? action.id : undefined, merged, removed, skipped, summary: summary(scan) } satisfies MergeBatchResult);
     } catch (e) {
       console.error("Merging contacts failed:", e);
+      // The group that failed may be half merged: leave it out of the findings and say the scan is out of date.
+      scan.stale = true;
+      if (current?.backup?.steps.updated) scan.duplicates = scan.duplicates.filter((g) => g !== current!.group);
       const started = action.backup.merges.some((m) => m.steps.updated);
-      if (started) saveAction(sessionId, action);
+      if (started) saveAction(sessionId, action, lastGroup());
       res.status(502).send({ error: "google_unavailable", detail: googleDetail(e), actionId: started ? action.id : undefined });
     } finally {
       deleteFromCache(sessionId, "cleanup_busy");
@@ -392,16 +418,22 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
     const action = getAction(req.sessionID, String(req.params.id));
     if (!action) return res.status(404).send({ error: "not_found" });
     if (action.undone) return res.send({ ok: true });
+    // Two undos, or an undo and a merge, would write the same contacts at once.
+    if (getFromCache(req.sessionID, "cleanup_busy")) return res.status(409).send({ error: "busy" });
     const sessionId = req.sessionID;
+    setInCache(sessionId, "cleanup_busy", true);
     try {
       // A deletion is undone like the deleting half of a merge.
-      if (action.kind === "merge" || action.kind === "delete") await undoMerge(api, action.backup, (backup) => saveAction(sessionId, { ...action, backup }));
-      else if (action.kind === "mergeBatch") {
+      if (action.kind === "merge" || action.kind === "delete") {
+        await undoMerge(api, action.backup, (backup) => saveAction(sessionId, { ...action, backup }));
+        await restorePhotoMarks(api, sessionId, action.backup);
+      } else if (action.kind === "mergeBatch") {
         // Each backup remembers its own steps, so a retry carries on where this stopped.
         const limiter = newLimiter();
-        for (const backup of action.backup.merges) {
+        for (const [g, backup] of action.backup.merges.entries()) {
           for (let i = 0; i < backup.people.length; i++) await limiter.removeTokens(1);
-          await undoMerge(api, backup, () => saveAction(sessionId, action));
+          await undoMerge(api, backup, () => saveAction(sessionId, action, g));
+          await restorePhotoMarks(api, sessionId, backup);
         }
       } else {
         const limiter = newLimiter();
@@ -418,6 +450,8 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
     } catch (e) {
       console.error(`Undoing ${action.id} failed:`, e);
       res.status(502).send({ error: "google_unavailable", detail: googleDetail(e) });
+    } finally {
+      deleteFromCache(sessionId, "cleanup_busy");
     }
   });
 

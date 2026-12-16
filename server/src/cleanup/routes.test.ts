@@ -8,7 +8,10 @@ import path from "path";
 import { RateLimiter } from "limiter";
 
 import { cleanupRouter } from "../../routes/cleanup";
-import { setInCache } from "../cache";
+import { deleteFromCache, setInCache } from "../cache";
+import { getKeptPhotos, setKeptPhoto } from "../contacts/keptPhotos";
+import { getPins, setPin } from "../contacts/photoPins";
+import { clearPlaceholder, getPlaceholders, markPlaceholder } from "../contacts/placeholders";
 import { FakeContacts } from "./fakeContacts";
 import { Person } from "./people";
 
@@ -172,6 +175,96 @@ test("batch merge: a group that changed is skipped, bad requests are refused", a
   assert.equal((await call("GET", "/cleanup/actions")).json.length, 1);
 });
 
+test("a batch is capped per request; later requests add to the same entry, and undo is one at a time", async (t) => {
+  withEnv({ SCS_DESKTOP: undefined }, t);
+  const { google, call } = await start(t, "web-chunks");
+  const scan = (await call("POST", "/cleanup/scan", { region: "IT" })).json;
+  const [giulia, marco] = scan.duplicates;
+
+  const tooMany = Array.from({ length: 21 }, () => ({ groupId: giulia.id, keepId: "people/c" }));
+  assert.deepEqual(await call("POST", "/cleanup/merge_batch", { groups: tooMany }), { status: 400, json: { error: "too_many_groups" } });
+  // A keep that is not in the group is refused before anything is planned.
+  assert.equal((await call("POST", "/cleanup/merge_batch", { groups: [{ groupId: marco.id, keepId: "people/x" }], dryRun: true })).status, 400);
+
+  const first = await call("POST", "/cleanup/merge_batch", { groups: [{ groupId: giulia.id, keepId: "people/c" }] });
+  assert.equal((await call("POST", "/cleanup/merge_batch", { groups: [{ groupId: marco.id, keepId: "people/a" }], actionId: "nope" })).status, 404);
+  const second = await call("POST", "/cleanup/merge_batch", { groups: [{ groupId: marco.id, keepId: "people/a" }], actionId: first.json.actionId });
+  assert.equal(second.json.actionId, first.json.actionId);
+  const actions = (await call("GET", "/cleanup/actions")).json;
+  assert.deepEqual(actions.map((a: { title: string; contacts: number; incomplete?: boolean }) => [a.title, a.contacts, a.incomplete]), [["2", 4, undefined]]);
+
+  // While something else changes contacts, an undo waits for its turn.
+  setInCache("web-chunks", "cleanup_busy", true);
+  assert.deepEqual(await call("POST", `/cleanup/actions/${first.json.actionId}/undo`, {}), { status: 409, json: { error: "busy" } });
+  deleteFromCache("web-chunks", "cleanup_busy");
+  assert.equal((await call("POST", `/cleanup/actions/${first.json.actionId}/undo`, {})).status, 200);
+  assert.equal(google.people.size, 6);
+});
+
+test("batch merge: a contact deleted since the scan skips its group, not the batch", async (t) => {
+  withEnv({ SCS_DESKTOP: undefined }, t);
+  const { google, call } = await start(t, "web-deleted");
+  const scan = (await call("POST", "/cleanup/scan", { region: "IT" })).json;
+  const [giulia, marco] = scan.duplicates;
+  google.people.delete("people/d");
+  const response = await call("POST", "/cleanup/merge_batch", { groups: [{ groupId: giulia.id, keepId: "people/c" }, { groupId: marco.id, keepId: "people/a" }] });
+  assert.deepEqual([response.status, response.json.merged, response.json.skipped], [200, 1, [{ groupId: giulia.id, error: "changed_since_scan" }]]);
+  assert.deepEqual([...google.people.keys()].sort(), ["people/a", "people/c", "people/e", "people/m"]);
+});
+
+test("batch merge: a kept photo wins, its marks move to the kept contact and come back with an undo", async (t) => {
+  withEnv({ SCS_DESKTOP: undefined }, t);
+  const { google, call } = await start(t, "web-marks");
+  google.photos.set("people/a", "QUFB");
+  const pin = { source: "whatsapp" as const, hash: "h" };
+  setKeptPhoto("web-marks", "people/b", true);
+  setPin("web-marks", "people/b", pin);
+  markPlaceholder("web-marks", "people/m", "https://photos.example/people/m/v0=s100");
+  const scan = (await call("POST", "/cleanup/scan", { region: "IT" })).json;
+  const marco = scan.duplicates[1];
+
+  // "Marco Rossi" keeps his own photo unless the other contact's is kept: it is.
+  const merged = await call("POST", "/cleanup/merge_batch", { groups: [{ groupId: marco.id, keepId: "people/a" }] });
+  assert.equal(merged.status, 200);
+  assert.equal(google.photos.get("people/a"), "QkJC");
+  assert.deepEqual([getKeptPhotos("web-marks").has("people/a"), getKeptPhotos("web-marks").has("people/b"), getPins("web-marks")["people/a"], getPins("web-marks")["people/b"]], [true, false, pin, undefined]);
+
+  assert.equal((await call("POST", `/cleanup/actions/${merged.json.actionId}/undo`, {})).status, 200);
+  const restored = [...google.people.values()].find((p) => p.names?.[0].displayName === "Marco R.")!.resourceName!;
+  assert.notEqual(restored, "people/b");
+  assert.deepEqual([getKeptPhotos("web-marks").has(restored), getPins("web-marks")[restored], getKeptPhotos("web-marks").has("people/a"), getPins("web-marks")["people/a"]], [true, pin, false, undefined]);
+  assert.equal(google.photos.get("people/a"), "QUFB");
+  // Marks of contacts the batch never touched stay.
+  assert.deepEqual(Object.keys(getPlaceholders("web-marks")), ["people/m"]);
+  clearPlaceholder("web-marks", "people/m");
+});
+
+test("batch merge: nicknames and other entries a merge drops are counted, backed up and put back by an undo", async (t) => {
+  withEnv({ SCS_DESKTOP: undefined }, t);
+  const { google, call } = await start(t, "web-extras");
+  google.people.get("people/b")!.nicknames = [{ value: "Marchino" }];
+  google.people.get("people/b")!.relations = [{ person: "Anna", type: "spouse" }];
+  const scan = (await call("POST", "/cleanup/scan", { region: "IT" })).json;
+  const groups = [{ groupId: scan.duplicates[1].id, keepId: "people/a" }];
+  // The other name, and the removed contact's extra entries.
+  assert.deepEqual((await call("POST", "/cleanup/merge_batch", { groups, dryRun: true })).json.fieldsLost, 2);
+
+  const merged = await call("POST", "/cleanup/merge_batch", { groups });
+  assert.equal((await call("POST", `/cleanup/actions/${merged.json.actionId}/undo`, {})).status, 200);
+  const restored = [...google.people.values()].find((p) => p.names?.[0].displayName === "Marco R.")!;
+  assert.deepEqual([restored.nicknames?.map((n) => n.value), restored.relations?.map((r) => r.person)], [["Marchino"], ["Anna"]]);
+});
+
+test("a deleted contact leaves no placeholder behind", async (t) => {
+  withEnv({ SCS_DESKTOP: undefined }, t);
+  const { call } = await start(t, "web-placeholder");
+  markPlaceholder("web-placeholder", "people/b", "https://photos.example/people/b/v0=s100");
+  const scan = (await call("POST", "/cleanup/scan", { region: "IT" })).json;
+  await call("POST", "/cleanup/merge_batch", { groups: [{ groupId: scan.duplicates[1].id, keepId: "people/a" }] });
+  // The placeholder photo moved to the kept contact with the photo.
+  assert.deepEqual(Object.keys(getPlaceholders("web-placeholder")), ["people/a"]);
+});
+
 test("desktop: a batch keeps its photos as files, per group", async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "scs-cleanup-"));
   withEnv({ SCS_DESKTOP: "1", SCS_DATA_DIR: dataDir }, t);
@@ -182,7 +275,8 @@ test("desktop: a batch keeps its photos as files, per group", async (t) => {
   const actionDir = path.join(dataDir, "history", "cleanup", json.actionId);
   assert.equal(fs.readFileSync(path.join(actionDir, "photo-1-1.jpg"), "utf8"), "BBB");
   const stored = JSON.parse(fs.readFileSync(path.join(actionDir, "action.json"), "utf8"));
-  assert.deepEqual([stored.kind, stored.backup.merges.length, stored.backup.merges[1].photos], ["mergeBatch", 2, [null, true]]);
+  assert.deepEqual([stored.kind, stored.backup], ["mergeBatch", { groups: 2 }]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(actionDir, "group-1.json"), "utf8")).photos, [null, true]);
 
   assert.equal((await call("POST", `/cleanup/actions/${json.actionId}/undo`, {})).status, 200);
   const restored = [...google.people.values()].find((p) => p.names?.[0].displayName === "Marco R.")!;

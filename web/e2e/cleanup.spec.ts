@@ -347,3 +347,22 @@ test("not duplicates and shared number on the selection", async ({ page }) => {
   await page.getByRole("tab", { name: /Shared numbers/ }).click();
   await expect(page.getByTestId("marked-shared")).toContainText("+393205550101");
 });
+
+test("a large batch is sent in chunks into one History entry", async ({ page }) => {
+  const scan = sampleScan();
+  for (let i = 0; i < 25; i++) {
+    const phone = { value: `+39 333 000 ${1000 + i}`, e164: `+39333000${1000 + i}` };
+    for (const side of ["a", "b"]) scan.contacts[`people/x${i}${side}`] = { id: `people/x${i}${side}`, name: `Person ${i}`, phones: [phone], emails: [], addresses: [], hasPhoto: false };
+    scan.duplicates.push({ id: `g-x${i}`, contactIds: [`people/x${i}a`, `people/x${i}b`], reasons: ["phone"] });
+  }
+  backend.cleanupScan = scan;
+  await page.goto("/app/cleanup");
+  await page.getByRole("button", { name: "Merge the 30 likely…" }).click();
+  await page.getByTestId("merge-preview").getByRole("button", { name: "Merge 30 groups" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Merge done: 30 groups merged, 30 contacts removed." })).toBeVisible();
+
+  // Ten groups a request; the later requests join the entry the first one started.
+  expect(backend.batchRequests.map((r) => [r.groups.length, r.actionId])).toEqual([[10, undefined], [10, "merge-batch-1"], [10, "merge-batch-1"]]);
+  expect(backend.cleanupActions).toHaveLength(1);
+  expect(backend.cleanupActions[0]).toMatchObject({ kind: "mergeBatch", title: "30", contacts: 60 });
+});

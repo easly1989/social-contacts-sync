@@ -50,7 +50,8 @@ function reset(): void {
   multi.value = { phones: people.value.filter(has.phones).map((c) => c.id), emails: people.value.filter(has.emails).map((c) => c.id), addresses: people.value.filter(has.addresses).map((c) => c.id) };
   error.value = undefined;
 }
-watch(() => [props.group.id, keepId.value], reset, { immediate: true });
+// A string key: an array would be new on every parent render and wipe the choices.
+watch(() => `${props.group.id}|${keepId.value}`, reset, { immediate: true });
 
 function toggle(row: Multi, id: string, on: boolean): void {
   multi.value[row] = on ? [...multi.value[row], id] : multi.value[row].filter((x) => x !== id);

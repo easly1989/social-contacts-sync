@@ -68,7 +68,7 @@ export class FakeBackend {
   /** Bodies of the shared-number and country-code actions, by route. */
   cleanupRequests: { route: string; body: any }[] = [];
   /** Bodies of the batch merges (not the previews), and the groups the next one skips as changed since the scan. */
-  batchRequests: { groups: { groupId: string; keepId: string }[] }[] = [];
+  batchRequests: { groups: { groupId: string; keepId: string }[]; actionId?: string }[] = [];
   batchSkip: string[] = [];
   /** Error code the next merge fails with. */
   mergeError?: string;
@@ -307,9 +307,15 @@ export class FakeBackend {
       const skipped = chosen.filter((g) => this.batchSkip.includes(g.id)).map((g) => ({ groupId: g.id, error: "changed_since_scan" }));
       const merged = chosen.filter((g) => !this.batchSkip.includes(g.id));
       scan.duplicates = scan.duplicates.filter((g) => !merged.includes(g));
-      const id = `merge-batch-${this.cleanupActions.length + 1}`;
-      if (merged.length) this.cleanupActions.unshift({ id, kind: "mergeBatch", at: new Date().toISOString(), title: String(merged.length), contacts: merged.reduce((n, g) => n + g.contactIds.length, 0) });
-      const result = { actionId: merged.length ? id : undefined, merged: merged.length, removed: merged.reduce((n, g) => n + g.contactIds.length - 1, 0), skipped, summary: this.cleanupSummary() };
+      // A request with an actionId adds to that entry, as the server does.
+      const earlier = this.cleanupActions.find((x) => x.id === body.actionId);
+      const id = earlier?.id ?? `merge-batch-${this.cleanupActions.length + 1}`;
+      const contacts = merged.reduce((n, g) => n + g.contactIds.length, 0);
+      if (earlier) {
+        earlier.title = String(Number(earlier.title) + merged.length);
+        earlier.contacts += contacts;
+      } else if (merged.length) this.cleanupActions.unshift({ id, kind: "mergeBatch", at: new Date().toISOString(), title: String(merged.length), contacts });
+      const result = { actionId: merged.length || earlier ? id : undefined, merged: merged.length, removed: merged.reduce((n, g) => n + g.contactIds.length - 1, 0), skipped, summary: this.cleanupSummary() };
       return route.fulfill({ json: result });
     }
     if (pathname === "/api/cleanup/merge") {

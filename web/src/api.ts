@@ -75,7 +75,7 @@ export const api = {
   notDuplicatesMany: (groupIds: string[]) => post<CleanupSummary>("/api/cleanup/ignore", { groupIds }),
   markGroupsShared: (groupIds: string[]) => post<{ marked: string[]; removed: string[]; summary: CleanupSummary }>("/api/cleanup/mark_shared_groups", { groupIds }),
   mergePreview: (groups: { groupId: string; keepId: string }[]) => post<MergeBatchPreview>("/api/cleanup/merge_batch", { groups, dryRun: true }),
-  mergeBatch: (groups: { groupId: string; keepId: string }[]) => post<MergeBatchResult>("/api/cleanup/merge_batch", { groups }),
+  mergeBatch: (groups: { groupId: string; keepId: string }[], actionId?: string) => post<MergeBatchResult>("/api/cleanup/merge_batch", { groups, actionId }),
   merge: (request: MergeRequest) => post<{ actionId: string; summary: CleanupSummary }>("/api/cleanup/merge", request),
   keepNumber: (e164: string, contactId: string) => post<{ actionId: string; summary: CleanupSummary }>("/api/cleanup/keep_number", { e164, contactId }),
   markShared: (e164: string, shared = true) => post<CleanupSummary>("/api/cleanup/mark_shared", { e164, shared }),

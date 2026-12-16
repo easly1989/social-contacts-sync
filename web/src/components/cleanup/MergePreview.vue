@@ -8,11 +8,15 @@ import { CleanupScan, MergeBatchPreview, MergeBatchResult } from "../../../../in
 
 // "Merge all likely" (issue #120): what the merge will do, before it does it.
 const props = defineProps<{ groups: { groupId: string; keepId: string }[]; scan: CleanupScan }>();
-const emit = defineEmits<{ close: []; merged: [result: MergeBatchResult]; failed: [error: unknown] }>();
+const emit = defineEmits<{ close: []; merged: [result: MergeBatchResult]; failed: [error: unknown, actionId?: string] }>();
 
 const preview = ref<MergeBatchPreview>();
 const loadFailed = ref(false);
 const running = ref(false);
+/** Groups merged or skipped so far, of the ones asked. */
+const progress = ref(0);
+/** The server merges a chunk in about a minute: more groups go in several requests, into one history entry. */
+const chunkSize = 10;
 
 onMounted(async () => {
   try {
@@ -24,10 +28,22 @@ onMounted(async () => {
 
 async function merge(): Promise<void> {
   running.value = true;
+  progress.value = 0;
+  const result: Pick<MergeBatchResult, "actionId" | "merged" | "removed" | "skipped"> = { merged: 0, removed: 0, skipped: [] };
+  let summary: MergeBatchResult["summary"] | undefined;
   try {
-    emit("merged", await api.mergeBatch(props.groups));
+    for (let i = 0; i < props.groups.length; i += chunkSize) {
+      const part = await api.mergeBatch(props.groups.slice(i, i + chunkSize), result.actionId);
+      result.actionId = part.actionId ?? result.actionId;
+      result.merged += part.merged;
+      result.removed += part.removed;
+      result.skipped.push(...part.skipped);
+      summary = part.summary;
+      progress.value = Math.min(i + chunkSize, props.groups.length);
+    }
+    emit("merged", { ...result, summary: summary! });
   } catch (e) {
-    emit("failed", e);
+    emit("failed", e, result.actionId);
   }
   running.value = false;
 }
@@ -57,11 +73,15 @@ const nameOf = (groupId: string) => {
         </ul>
         <p class="mt-4 flex items-start gap-2 text-xs text-base-content/60"><ShieldCheck class="size-4 shrink-0 text-success" />{{ $t("cleanup.batchBackupNote") }}</p>
       </template>
+      <div v-if="running" class="mt-4" role="status">
+        <progress class="progress progress-primary w-full" :value="progress" :max="groups.length"></progress>
+        <p class="mt-1 text-xs text-base-content/60">{{ $t("cleanup.mergingProgress", { done: progress, total: groups.length }) }}</p>
+      </div>
       <div class="modal-action">
         <form method="dialog"><button class="btn btn-ghost" :disabled="running">{{ $t("common.cancel") }}</button></form>
         <button type="button" class="btn btn-primary" :disabled="!preview || running" @click="merge">
           <span v-if="running" class="loading loading-spinner loading-sm"></span><GitMerge v-else class="size-4" />
-          {{ running ? $t("cleanup.mergingMany", props.groups.length) : $t("cleanup.mergeMany", props.groups.length) }}
+          {{ running ? $t("cleanup.mergingShort") : $t("cleanup.mergeMany", props.groups.length) }}
         </button>
       </div>
     </div>

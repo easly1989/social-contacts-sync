@@ -23,16 +23,21 @@ const has: Record<Single, (c: CleanupContact) => boolean> = {
   birthday: (c) => Boolean(c.birthday),
 };
 
-export function defaultMergeRequest(group: DuplicateGroup, contacts: Record<string, CleanupContact>, keepId: string): MergeRequest {
+/**
+ * `photoRank`: the lower, the more the photo should stay (0 kept photo, 1 any, 2 a placeholder
+ * uploaded by hand); the kept contact's photo wins a tie.
+ */
+export function defaultMergeRequest(group: DuplicateGroup, contacts: Record<string, CleanupContact>, keepId: string, photoRank: (id: string) => number = () => 1): MergeRequest {
   const people = group.contactIds.map((id) => contacts[id]).filter(Boolean);
   const pick = (field: Single) => (contacts[keepId] && has[field](contacts[keepId]) ? keepId : (people.find(has[field])?.id ?? keepId));
-  const value = (field: Single) => (has[field](contacts[pick(field)]) ? pick(field) : null);
+  const value = (field: Exclude<Single, "photo" | "name">) => (has[field](contacts[pick(field)]) ? pick(field) : null);
+  const photoFrom = [keepId, ...group.contactIds.filter((id) => id !== keepId)].filter((id) => contacts[id]?.hasPhoto).sort((a, b) => photoRank(a) - photoRank(b))[0];
   const having = (list: "phones" | "emails" | "addresses") => people.filter((c) => c[list].length > 0).map((c) => c.id);
   return {
     groupId: group.id,
     keepId,
     name: pick("name"),
-    photo: value("photo"),
+    photo: photoFrom ?? null,
     company: value("company"),
     birthday: value("birthday"),
     phones: having("phones"),
@@ -51,8 +56,9 @@ export function sharedNumbersOf(group: DuplicateGroup, contacts: Record<string, 
 
 /**
  * Values a merge drops: other names, companies and birthdays than the
- * chosen one, and the photos not chosen. Lists, notes, links and labels are
- * combined, so nothing in them is lost.
+ * chosen one, the photos not chosen, and one for each removed contact with
+ * nicknames, events or other entries the merge doesn't carry over. Lists,
+ * notes, links and labels are combined, so nothing in them is lost.
  */
 export function fieldsLost(group: DuplicateGroup, contacts: Record<string, CleanupContact>, request: MergeRequest): number {
   const people = group.contactIds.map((id) => contacts[id]).filter(Boolean);
@@ -68,5 +74,6 @@ export function fieldsLost(group: DuplicateGroup, contacts: Record<string, Clean
     lost += new Set(people.map(read).filter((v) => v && v !== chosen)).size;
   }
   const photos = people.filter((c) => c.hasPhoto).length;
-  return lost + Math.max(0, photos - (request.photo ? 1 : 0));
+  const more = people.filter((c) => c.id !== request.keepId && c.hasMoreData).length;
+  return lost + Math.max(0, photos - (request.photo ? 1 : 0)) + more;
 }
