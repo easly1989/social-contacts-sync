@@ -4,6 +4,7 @@ import { useI18n } from "vue-i18n";
 import { ChevronDown, ChevronUp, CircleAlert, GripVertical } from "lucide-vue-next";
 
 import SourceMark from "../SourceMark.vue";
+import type { ReorderMessage } from "@ui-sdk/core";
 import { SortableHandle, SortableItem, SortableRoot } from "./sortable";
 import TelegramLink from "../TelegramLink.vue";
 import WhatsAppLink from "../WhatsAppLink.vue";
@@ -79,6 +80,8 @@ const showEmpty = ref(false);
 const emptyCount = computed(() => syncPrefs.value.order.filter(noProfiles).length);
 const shownKeys = computed(() => syncPrefs.value.order.filter((key) => showEmpty.value || !noProfiles(key)));
 const rows = (order: string[]) => order.map((key) => ({ key: key as SourceKey, index: syncPrefs.value.order.indexOf(key as SourceKey) }));
+// What a screen reader hears while a source moves, in the app's language.
+const announce = (m: ReorderMessage) => t(`syncNow.announce.${m.type}`, { name: m.label, position: m.position, total: m.total });
 // The list reorders the sources it shows; the hidden ones keep their places.
 function reorder(keys: string[]): void {
   const next = [...keys];
@@ -120,7 +123,7 @@ onUnmounted(() => window.clearInterval(poll));
     <div v-for="key in closed" :key="key" role="alert" class="alert alert-warning alert-soft text-sm" data-testid="session-closed">
       <CircleAlert class="size-5" /><span>{{ $t("sources.closedBanner", { network: nameOf(key) }) }}</span>
     </div>
-    <SortableRoot v-slot="list" :value="shownKeys" class="space-y-2" :aria-label="$t('syncSetup.sources')" @value-change="reorder">
+    <SortableRoot v-slot="list" :value="shownKeys" :label="(key: string) => nameOf(key as SourceKey)" :message="announce" class="space-y-2" :aria-label="$t('syncSetup.sources')" @value-change="reorder">
       <SortableItem v-for="({ key, index }, position) in rows(list.state.order)" :key="key" :value="key" class="rounded-xl border border-base-300 bg-base-100" :data-testid="`source-${key}`">
         <div class="flex flex-wrap items-center gap-3 px-4 py-3" :class="{ 'opacity-60': noProfiles(key) || (!usable(key) && connecting !== key) }">
           <SortableHandle :value="key" class="btn btn-ghost btn-sm btn-square cursor-grab text-base-content/60" :aria-label="$t('syncNow.reorder', { name: nameOf(key) })" :data-testid="`grip-${key}`">

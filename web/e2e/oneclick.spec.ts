@@ -120,8 +120,11 @@ test("a source is reordered with the keyboard on its grip, and by dragging it", 
   // Space picks it up, an arrow moves it, Space drops it.
   await page.getByTestId("grip-gravatar").focus();
   await page.keyboard.press("Space");
+  await expect(rows.nth(1)).toHaveAttribute("data-moving", "");
+  await expect(page.getByText(/Picked up Gravatar, position 2 of \d+\./)).toBeAttached();
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Space");
+  await expect(page.getByText(/Dropped Gravatar, position 1 of \d+\./)).toBeAttached();
   await expect(rows.first()).toContainText("Gravatar");
   await expect(page.getByTestId("grip-gravatar")).toBeFocused();
 
@@ -144,4 +147,11 @@ test("a source is reordered with the keyboard on its grip, and by dragging it", 
   await page.getByRole("button", { name: "Sync now" }).click();
   await expect.poll(() => backend.requested("/api/init_sync")).toBeTruthy();
   expect(query().get("sources")).toBe("whatsapp,gravatar,bluesky,github");
+});
+
+test("desktop: a network the app is signed out of says so on its chip", async ({ page }) => {
+  Object.assign(backend.status, { desktop: true, setupDone: true, googleConfigured: true });
+  await page.goto("/app/sync");
+  await expect(chips(page).getByRole("button", { name: /Facebook · Not signed in/ })).toBeVisible();
+  await expect(chips(page).getByRole("button", { name: /Instagram/ })).not.toContainText("Not signed in");
 });

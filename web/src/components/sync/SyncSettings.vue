@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, onMounted } from "vue";
 import { Check, Plus } from "lucide-vue-next";
 
 import { isDesktop } from "../../settings";
 import { sourceInfo } from "../../sources";
-import { linkNetworks } from "../../profileLinks";
+import { loginOf, refreshLogins } from "../../loginSearch";
+import { linkNetworks, loginNetworks } from "../../profileLinks";
 import { isNetwork, selectedSources, setEnabled, sourceUsable, syncPrefs } from "../../syncPrefs";
 import { LinkedNetworks, RunOptions, SessionStatus, SourceId, SourceKey } from "../../../../interfaces/api";
 
@@ -16,6 +17,9 @@ const nameOf = (key: SourceKey) => (isNetwork(key) ? linkNetworks[key].name : so
 const shown = computed(() => syncPrefs.value.order.filter((key) => (key === "whatsapp" ? true : key === "telegram" ? props.status.telegramAvailable : sourceUsable(key, props.status, props.linked))));
 const selected = computed(() => selectedSources(props.status, props.linked));
 const numbered = (key: SourceKey) => selected.value.indexOf(key) + 1;
+// Desktop: a login network the app is signed out of is read without the login; the chip says so.
+onMounted(() => void refreshLogins());
+const signedOut = (key: SourceKey) => isDesktop.value && loginNetworks.includes(key) && !loginOf(key)?.loggedIn;
 const connectLink = (key: SourceKey) => (key === "whatsapp" && !isDesktop.value ? "/whatsapp" : "/app/settings/sources");
 
 const usable = computed(() => shown.value.filter((key) => sourceUsable(key, props.status, props.linked)));
@@ -46,7 +50,7 @@ const off = "border-base-300 text-base-content/70 hover:border-base-content/40";
           @click="setEnabled(key, !syncPrefs.enabled.includes(key))"
         >
           <Check v-if="syncPrefs.enabled.includes(key)" class="size-3.5" aria-hidden="true" />
-          <template v-if="numbered(key)">{{ numbered(key) }} · </template>{{ nameOf(key) }}
+          <template v-if="numbered(key)">{{ numbered(key) }} · </template>{{ nameOf(key) }}<template v-if="signedOut(key)"> · {{ $t("sources.state.signedOut") }}</template>
         </button>
       </li>
       <li><button type="button" class="btn btn-ghost min-h-11 rounded-full text-sm font-normal" data-testid="chips-all-on" @click="setAll(true)">{{ $t("syncNow.allOn") }}</button></li>

@@ -68,6 +68,12 @@ const it: typeof en = {
     allOn: "Tutte accese",
     allOff: "Tutte spente",
     changeOrder: "Cambia l'ordine",
+    announce: {
+      grab: "{name} sollevato, posizione {position} di {total}.",
+      move: "{name}, posizione {position} di {total}.",
+      drop: "{name} rilasciato, posizione {position} di {total}.",
+      cancel: "{name} rimesso al suo posto, posizione {position} di {total}.",
+    },
     reorder: "Sposta {name}: trascina, oppure premi Spazio e poi le frecce",
   },
   syncSetup: {

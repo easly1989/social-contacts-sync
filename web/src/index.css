@@ -103,7 +103,12 @@ body {
   --tw-prose-bold: var(--color-base-content);
 }
 
-/* A source picked up by its grip follows the pointer (issue #119); the keyboard move just shows the new order. */
+/* A source picked up by its grip (issue #119): ringed, and with a pointer it follows the pointer. */
+[data-slot="sortable-item"][data-moving] {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 [data-slot="sortable-item"][data-dragging] {
   position: relative;
   z-index: 1;

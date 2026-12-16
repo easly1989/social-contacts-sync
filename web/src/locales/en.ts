@@ -66,6 +66,12 @@ export default {
     allOn: "All on",
     allOff: "All off",
     changeOrder: "Change order",
+    announce: {
+      grab: "Picked up {name}, position {position} of {total}.",
+      move: "{name}, position {position} of {total}.",
+      drop: "Dropped {name}, position {position} of {total}.",
+      cancel: "{name} put back, position {position} of {total}.",
+    },
     reorder: "Move {name}: drag, or press Space, then the arrow keys",
   },
   syncSetup: {
