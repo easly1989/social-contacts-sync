@@ -216,7 +216,7 @@ test("batch merge: a kept photo wins, its marks move to the kept contact and com
   withEnv({ SCS_DESKTOP: undefined }, t);
   const { google, call } = await start(t, "web-marks");
   google.photos.set("people/a", "QUFB");
-  const pin = { source: "whatsapp" as const, hash: "h" };
+  const pin = { source: "whatsapp" as const, hash: "h", readAt: "2026-12-16T09:00:00.000Z" };
   setKeptPhoto("web-marks", "people/b", true);
   setPin("web-marks", "people/b", pin);
   markPlaceholder("web-marks", "people/m", "https://photos.example/people/m/v0=s100");
