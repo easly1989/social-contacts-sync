@@ -32,13 +32,12 @@ test("dashboard: coverage in three parts, next steps, sources and activity (issu
   const steps = page.getByTestId("next-steps").getByRole("listitem");
   await expect(steps).toHaveText([
     /190 contacts without a photo already have one ready\s*From Gravatar, a linked profile, or WhatsApp/,
-    /21 contacts wait in Profiles or Photos\s*12 of them have no photo yet/,
-    /4 photos changed outside the app/,
+    /21 contacts wait in the review inbox\s*12 of them have no photo yet · 4 photos changed outside the app/,
     /Find profiles for 284 contacts without a source\s*Last search Oct 10, 2026/,
   ]);
   await expect(steps.nth(0).getByRole("link", { name: "Sync", exact: true })).toHaveAttribute("href", "/app/sync?step=run");
-  await expect(steps.nth(1).getByRole("link", { name: "Review" })).toHaveAttribute("href", "/app/sync?step=profiles");
-  await expect(steps.nth(3).getByRole("link", { name: "Search" })).toHaveAttribute("href", "/app/sync?step=search");
+  await expect(steps.nth(1).getByRole("link", { name: "Review" })).toHaveAttribute("href", "/app/sync?step=review");
+  await expect(steps.nth(2).getByRole("link", { name: "Search" })).toHaveAttribute("href", "/app/sync?step=review");
 
   const sources = page.getByTestId("dashboard-sources");
   await expect(sources.getByRole("listitem").filter({ hasText: "WhatsApp" })).toContainText("812 contacts");
@@ -53,14 +52,14 @@ test("dashboard: coverage in three parts, next steps, sources and activity (issu
 });
 
 test("dashboard: next steps show only what has something to do (issue #85)", async ({ page }) => {
-  Object.assign(backend.coverage, { withPhoto: 1100, ready: 0, noSource: 148, toReview: 0, toReviewWithoutPhoto: 0, changed: 2, lastSearch: undefined });
+  Object.assign(backend.coverage, { withPhoto: 1100, ready: 0, noSource: 148, toReview: 2, toReviewWithoutPhoto: 0, changed: 2, lastSearch: undefined });
   backend.status.whatsappConnected = false;
   await page.goto("/app");
   const steps = page.getByTestId("next-steps").getByRole("listitem");
-  await expect(steps).toHaveText([/2 photos changed outside the app/, /Find profiles for 148 contacts without a source\s*Import your followers/]);
+  await expect(steps).toHaveText([/2 contacts wait in the review inbox\s*2 photos changed outside the app/, /Find profiles for 148 contacts without a source\s*Import your followers/]);
   await expect(page.getByTestId("dashboard-sources").getByRole("listitem").filter({ hasText: "WhatsApp" }).getByRole("link", { name: "Connect" })).toBeVisible();
 
-  Object.assign(backend.coverage, { withPhoto: 1248, noSource: 0, changed: 0 });
+  Object.assign(backend.coverage, { withPhoto: 1248, noSource: 0, toReview: 0, changed: 0 });
   await page.getByRole("button", { name: "Refresh" }).click();
   await expect(page.getByTestId("next-steps")).toContainText("Nothing to do right now.");
   await expect(page.getByTestId("coverage")).toContainText("100%");

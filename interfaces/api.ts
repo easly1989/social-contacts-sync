@@ -523,15 +523,11 @@ export interface ProfileSuggestion {
   queue?: QueueEntry;
   /** The source the contact's photo comes from, while it is the one the app applied (issue #104). */
   currentFrom?: { source: SourceId; network?: string };
-  /** The Sync steps this card belongs to (issue #107): profiles to link, photos to pick, or nothing found yet. */
-  steps: ReviewStep[];
   /** Profiles linked from To review after the contact's last sync: their photos are marked "linked now". */
   linkedNow?: string[];
   /** Each site searched for the name with the login: people found, and how many of them wait on the card. */
   searched?: { network: SocialNetwork; found: number; toLink: number }[];
 }
-
-export type ReviewStep = "profiles" | "photos" | "search";
 
 /** Searching contacts' names with the login, for the selected cards in To review (issue #104). */
 export interface LoginSearchState {
@@ -613,11 +609,14 @@ export interface ProfileBulkState {
   running: boolean;
   done: number;
   total: number;
-  /** Contacts and profiles linked so far. */
+  /** Contacts and profiles linked so far, and the photos set. */
   contacts: number;
   profiles: number;
+  photos: number;
   failed: { contactId: string; name: string; error: string }[];
   stopped?: boolean;
+  /** The History entries it wrote, per Review run, so one undo takes back the whole batch (issue #118). */
+  undo?: { runId: string; indexes: number[] }[];
 }
 
 /** GET /api/profiles */
@@ -631,6 +630,4 @@ export interface ProfilesOverview {
   bulk?: ProfileBulkState;
   /** Desktop only: searching the selected cards' names with the login (issue #104). */
   loginSearch?: LoginSearchState;
-  /** Cards per Sync step (issue #107). */
-  steps: Record<ReviewStep, number>;
 }

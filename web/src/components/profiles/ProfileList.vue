@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { Check, Search, Square } from "lucide-vue-next";
 
@@ -7,15 +7,16 @@ import ProfileCard from "./ProfileCard.vue";
 import { api } from "../../api";
 import { number } from "../../format";
 import { confirmLoginSearch, loginSearchNetworks, signedIn } from "../../loginSearch";
-import { forStep, hasChoice, linkRequest, ProfilePick } from "../../profilePick";
+import { hasChoice, linkRequest, ProfilePick } from "../../profilePick";
 import { networkInfo } from "../../profileNetworks";
 import { notifyError } from "../../toasts";
-import { LoginSearchState, ProfileBulkState, ProfileSuggestion, ReviewStep } from "../../../../interfaces/api";
+import { LoginSearchState, ProfileBulkState, ProfileSuggestion } from "../../../../interfaces/api";
 
-// Every contact to review, one card each (issues #65, #81): select some, then
+// The contacts of one inbox group, one card each (issues #65, #81): select some, then
 // confirm what each has ticked in one go, in the background at Google's pace.
-// `mode`: the Sync step showing the list (issue #107); each card shows, and confirms, only what that step is about.
-const props = defineProps<{ queue: ProfileSuggestion[]; picks: Record<string, ProfilePick>; bulk?: ProfileBulkState; loginSearch?: LoginSearchState; mode?: ReviewStep }>();
+// `mode` "search": the group of contacts with nothing found (issue #118).
+// `keys` (issue #118): the keyboard works on one card at a time: 1–9 pick a photo, Enter confirms, S skips, N is "None of these", ↓ and ↑ move.
+const props = defineProps<{ queue: ProfileSuggestion[]; picks: Record<string, ProfilePick>; bulk?: ProfileBulkState; loginSearch?: LoginSearchState; mode?: "search"; keys?: boolean }>();
 const emit = defineEmits<{ "update:pick": [contactId: string, pick: ProfilePick]; changed: [] }>();
 const { t, locale } = useI18n();
 
@@ -46,12 +47,11 @@ function select(id: string, on: boolean): void {
 const searching = computed(() => Boolean(props.loginSearch?.running));
 const running = computed(() => Boolean(props.bulk?.running) || searching.value);
 const chosen = computed(() => props.queue.filter((s) => selected.value.has(s.contactId)));
-const shownFor = (s: ProfileSuggestion) => forStep(props.mode, s, props.picks[s.contactId]);
-const toLink = computed(() => (props.mode === "search" ? [] : chosen.value.filter((s) => props.picks[s.contactId] && hasChoice(shownFor(s).pick))));
+const toLink = computed(() => (props.mode === "search" ? [] : chosen.value.filter((s) => props.picks[s.contactId] && hasChoice(props.picks[s.contactId]))));
 
 async function linkSelected(): Promise<void> {
   try {
-    await api.linkProfilesInBulk(toLink.value.map((s) => linkRequest(shownFor(s).suggestion, shownFor(s).pick)));
+    await api.linkProfilesInBulk(toLink.value.map((s) => linkRequest(s, props.picks[s.contactId])));
     selected.value = new Set();
   } catch (e) {
     notifyError(t("profiles.errors.link"), e);
@@ -78,14 +78,47 @@ async function stop(): Promise<void> {
   await api.stopBulkLink().catch(() => undefined);
   emit("changed");
 }
+// The card the keys act on: the one clicked or moved to; when it leaves the list, the next one takes its place.
+const focus = ref(0);
+const current = computed(() => Math.min(focus.value, visible.value.length - 1));
+const cards = new Map<string, InstanceType<typeof ProfileCard>>();
+const setCard = (id: string, card: unknown) => (card ? cards.set(id, card as InstanceType<typeof ProfileCard>) : cards.delete(id));
+
+async function move(to: number): Promise<void> {
+  focus.value = Math.max(0, Math.min(to, props.queue.length - 1));
+  if (focus.value >= shown.value) shown.value = focus.value + 1;
+  await nextTick();
+  document.querySelector("[data-focused]")?.scrollIntoView({ block: "nearest" });
+}
+function onKey(event: KeyboardEvent): void {
+  const target = event.target;
+  // Typing in a field isn't a shortcut; the card's own checkboxes and photos are. A button or link keeps its Enter.
+  if (target instanceof HTMLInputElement && !["checkbox", "radio"].includes(target.type)) return;
+  if (target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement) return;
+  if (target instanceof HTMLInputElement && target.type === "radio" && event.key.startsWith("Arrow")) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || document.querySelector("dialog[open]")) return;
+  const card = cards.get(visible.value[current.value]?.contactId);
+  if (event.key === "ArrowDown") void move(current.value + 1);
+  else if (event.key === "ArrowUp") void move(current.value - 1);
+  else if (!card) return;
+  else if (event.key === "Enter" && !(target instanceof HTMLButtonElement || target instanceof HTMLAnchorElement || (target instanceof HTMLElement && target.tagName === "SUMMARY"))) void card.act("link");
+  else if (event.key.toLowerCase() === "s") void card.act("skip");
+  else if (event.key.toLowerCase() === "n") void card.act("none");
+  else if (/^[1-9]$/.test(event.key)) card.pickAt(Number(event.key) - 1);
+  else return;
+  event.preventDefault();
+}
+onMounted(() => props.keys && document.addEventListener("keydown", onKey));
+onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
+
 async function noneSelected(): Promise<void> {
   try {
     for (const s of chosen.value) {
-      // To search: "No photo" for each (issue #104).
+      // No candidates: "No photo" for each (issue #104).
       if (props.mode === "search") await api.leaveWithoutPhoto(s.contactId);
-      if (s.candidates.length && props.mode !== "photos" && props.mode !== "search") await api.rejectProfiles(s.contactId, s.candidates.map((c) => c.person.id));
+      if (s.candidates.length && props.mode !== "search") await api.rejectProfiles(s.contactId, s.candidates.map((c) => c.person.id));
       // A sync's photos: the contact keeps the one it has.
-      if (s.queue && props.mode !== "profiles" && props.mode !== "search") await api.keepCurrentPhoto(s.contactId);
+      if (s.queue && props.mode !== "search") await api.keepCurrentPhoto(s.contactId);
     }
     selected.value = new Set();
   } catch (e) {
@@ -118,26 +151,28 @@ async function noneSelected(): Promise<void> {
         <button type="button" class="btn btn-sm" @click="stop"><Square class="size-4" />{{ $t("profiles.sources.stop") }}</button>
       </template>
       <template v-else>
-        <button v-if="searchNetworks.length && mode !== 'photos'" type="button" class="btn btn-ghost btn-sm" :title="$t('sync.search.selectedHint')" :disabled="!chosen.length" @click="searchSelected">
+        <button v-if="searchNetworks.length" type="button" class="btn btn-ghost btn-sm" :title="$t('sync.search.selectedHint')" :disabled="!chosen.length" @click="searchSelected">
           <Search class="size-4" />{{ $t("sync.search.selected") }}
         </button>
-        <button type="button" class="btn btn-ghost btn-sm" :disabled="!chosen.length" @click="noneSelected">{{ mode === "search" ? $t("sync.card.noPhoto") : mode === "photos" ? $t("sync.card.keepCurrent") : $t("profiles.none") }}</button>
+        <button type="button" class="btn btn-ghost btn-sm" :disabled="!chosen.length" @click="noneSelected">{{ mode === "search" ? $t("sync.card.noPhoto") : $t("profiles.none") }}</button>
         <button v-if="mode !== 'search'" type="button" class="btn btn-primary btn-sm" :disabled="!toLink.length" @click="linkSelected">
           <Check class="size-4" />{{ $t("sync.confirmSelected", { count: number(toLink.length, locale) }, toLink.length) }}
         </button>
       </template>
-      <slot name="view" />
     </div>
 
     <ProfileCard
-      v-for="s in visible"
+      v-for="(s, i) in visible"
       :key="s.contactId"
+      :ref="(card) => setCard(s.contactId, card)"
       :suggestion="s"
       :pick="picks[s.contactId]"
       :mode="mode"
       selectable
+      :focused="keys && i === current"
       :selected="selected.has(s.contactId)"
       :disabled="running"
+      @click="focus = i"
       @update:pick="emit('update:pick', s.contactId, $event)"
       @update:selected="select(s.contactId, $event)"
       @done="emit('changed')"

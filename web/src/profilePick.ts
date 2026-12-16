@@ -1,4 +1,4 @@
-import { LinkLookup, ProfileCandidate, ProfileLinkRequest, ProfileSuggestion, QueuePhoto, ReviewStep, SocialPerson } from "../../interfaces/api";
+import { LinkLookup, ProfileCandidate, ProfileLinkRequest, ProfileSuggestion, QueuePhoto, SocialPerson, SourceId } from "../../interfaces/api";
 
 /*
   What a contact's card has ticked (issue #65): several profiles can be
@@ -57,15 +57,29 @@ function firstPhoto(suggestion: ProfileSuggestion, ticked: string[]): string | u
   return photoCandidates(suggestion).find((c) => !c.suggested || ticked.includes(c.id))?.id;
 }
 
+/** How many candidates each network has on a card. */
+export function perNetwork(suggestion: ProfileSuggestion): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const c of suggestion.candidates) counts.set(c.person.network, (counts.get(c.person.network) ?? 0) + 1);
+  return counts;
+}
+
 /**
  * Ticked to begin with: each network's only suggestion, when the name
- * matches well. Its photo, when the contact has none or a placeholder.
+ * matches well. Its photo, when the contact has none or a placeholder;
+ * `preferred` (issue #118) is the sync source whose photo wins when the card has one.
  */
-export function initialPick(suggestion: ProfileSuggestion): ProfilePick {
-  const perNetwork = new Map<string, ProfileCandidate[]>();
-  for (const c of suggestion.candidates) perNetwork.set(c.person.network, [...(perNetwork.get(c.person.network) ?? []), c]);
-  const ticked = suggestion.candidates.filter((c) => c.score >= 0.85 && perNetwork.get(c.person.network)!.length === 1).map((c) => c.person.id);
-  return { ticked, photoFrom: firstPhoto(suggestion, ticked) };
+export function initialPick(suggestion: ProfileSuggestion, preferred?: SourceId): ProfilePick {
+  const counts = perNetwork(suggestion);
+  const ticked = suggestion.candidates.filter((c) => c.score >= 0.85 && counts.get(c.person.network) === 1).map((c) => c.person.id);
+  return preferSource(suggestion, { ticked, photoFrom: firstPhoto(suggestion, ticked) }, preferred);
+}
+
+/** The pick with the photo `source` sent (issue #118: a preferred source for all), when the card offers one; a photo that follows a source already stays. */
+export function preferSource(suggestion: ProfileSuggestion, pick: ProfilePick, source?: SourceId): ProfilePick {
+  if (!source || suggestion.currentFrom) return pick;
+  const preferred = photoCandidates(suggestion).find((o) => o.queued?.source === source);
+  return preferred ? { ...pick, photoFrom: preferred.id } : pick;
 }
 
 /**
@@ -113,16 +127,4 @@ export function linkRequest(suggestion: ProfileSuggestion, pick: ProfilePick): P
 /** The profile's photo, through the app's server (some sites refuse to be shown elsewhere). */
 export function profilePhotoSrc(person: SocialPerson): string | undefined {
   return person.photoUrl ? `/api/profiles/photo?id=${encodeURIComponent(person.id)}` : undefined;
-}
-
-/** What a Sync step shows of a card (issue #107): Profiles leaves the photos to Photos, and Photos the profiles to Profiles. */
-export function forStep(step: ReviewStep | undefined, suggestion: ProfileSuggestion, pick: ProfilePick): { suggestion: ProfileSuggestion; pick: ProfilePick } {
-  if (step === "profiles") return { suggestion: { ...suggestion, queue: undefined, linked: [] }, pick: { ...pick, photoFrom: undefined, link: undefined } };
-  if (step === "photos") {
-    const photos = { ...suggestion, candidates: [] };
-    // A suggested profile's photo belongs to Profiles: here the pick falls back to the first one shown. None (the current photo) stays none.
-    const shown = pick.photoFrom === undefined || photoCandidates(photos, pick).some((c) => c.id === pick.photoFrom);
-    return { suggestion: photos, pick: { ...pick, ticked: [], photoFrom: shown ? pick.photoFrom : firstPhoto(photos, []) } };
-  }
-  return { suggestion, pick };
 }

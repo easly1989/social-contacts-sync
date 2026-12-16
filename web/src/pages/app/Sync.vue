@@ -1,65 +1,43 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { ArrowLeft, ArrowRight, ChevronDown, List, RefreshCw, Search, SquareStack } from "lucide-vue-next";
+import { ArrowLeft, ArrowRight, ChevronDown, RefreshCw } from "lucide-vue-next";
 
 import AppShell from "../../components/AppShell.vue";
 import LoginSearchNotice from "../../components/profiles/LoginSearchNotice.vue";
-import ProfileList from "../../components/profiles/ProfileList.vue";
-import ProfileReview from "../../components/profiles/ProfileReview.vue";
-import ProfileSources from "../../components/profiles/ProfileSources.vue";
+import ReviewInbox from "../../components/profiles/ReviewInbox.vue";
 import RunTab from "../../components/sync/RunTab.vue";
 import SourceOrder from "../../components/sync/SourceOrder.vue";
 import SyncSummary from "../../components/sync/SyncSummary.vue";
 import { api } from "../../api";
 import { number } from "../../format";
 import { socialLogins } from "../../loginSearch";
-import { initialPick, ProfilePick, wantsPhotoFor } from "../../profilePick";
 import { loadReviewCount, reviewCount } from "../../reviewState";
 import { run, running } from "../../runState";
 import { signInAgainIfNeeded } from "../../signInAgain";
 import { notify, notifyError } from "../../toasts";
 import { networkInfo } from "../../profileNetworks";
-import { ProfilesOverview, ProfileSuggestion, ReviewStep, SocialNetwork } from "../../../../interfaces/api";
+import { ProfilesOverview, SocialNetwork } from "../../../../interfaces/api";
 
-// Sync (issue #107): six steps, each with its own address, all skippable and reachable from the stepper.
+// Sync (issues #107, #118): four steps, each with its own address, all skippable and reachable from the stepper.
 const route = useRoute();
 const router = useRouter();
 const { t, locale } = useI18n();
 
-const steps = ["sources", "profiles", "run", "photos", "search", "summary"] as const;
+const steps = ["sources", "run", "review", "summary"] as const;
 type Step = (typeof steps)[number];
-// The tabs before issue #107 lead to their step.
-const legacy: Record<string, Step> = { review: "photos", sources: "sources", run: "run" };
+// The tabs before issue #107, and the steps Profiles, Photos and To search before issue #118, lead to their step.
+const legacy: Record<string, Step> = { profiles: "review", photos: "review", search: "review" };
 const step = computed<Step>(() => {
-  const asked = (route.query.step ?? legacy[String(route.query.tab)]) as Step;
-  if (steps.includes(asked)) return asked;
-  return running.value ? "run" : "sources";
+  const asked = String(route.query.step ?? route.query.tab);
+  const known = (steps as readonly string[]).includes(asked) ? (asked as Step) : legacy[asked];
+  return known ?? (running.value ? "run" : "sources");
 });
 const index = computed(() => steps.indexOf(step.value));
 const go = (key: Step) => router.replace({ query: { step: key } });
 const next = () => index.value < steps.length - 1 && go(steps[index.value + 1]);
 const back = () => index.value > 0 && go(steps[index.value - 1]);
-const reviewStep = computed(() => (["profiles", "photos", "search"].includes(step.value) ? (step.value as ReviewStep) : undefined));
-
-type View = "list" | "single";
-const viewKey = "scs-profiles-view";
-const readView = (): View => {
-  try {
-    return localStorage.getItem(viewKey) === "single" ? "single" : "list";
-  } catch {
-    return "list";
-  }
-};
-const view = ref<View>(readView());
-watch(view, (v) => {
-  try {
-    localStorage.setItem(viewKey, v);
-  } catch {
-    // Remembering the view is a convenience.
-  }
-});
 
 const overview = ref<ProfilesOverview>();
 const loadError = ref(false);
@@ -67,8 +45,8 @@ const loadError = ref(false);
 async function load(): Promise<void> {
   try {
     overview.value = await api.profiles();
-    // As the sidebar counts them: every card outside To search, once.
-    reviewCount.value = overview.value.suggestions.filter((s) => !s.steps.includes("search")).length;
+    // The sidebar's count: one for the whole inbox.
+    reviewCount.value = overview.value.suggestions.length;
     socialLogins.value = overview.value.scans ?? socialLogins.value;
     loadError.value = false;
   } catch {
@@ -126,49 +104,7 @@ watch(
   }
 );
 
-// Photos' filters (issue #104), and a search by name in every review step.
-type Filter = "noPhoto" | "different" | "changed" | "all";
-const filters: Filter[] = ["noPhoto", "different", "changed", "all"];
-const matches: Record<Filter, (s: ProfileSuggestion) => boolean> = {
-  noPhoto: wantsPhotoFor,
-  different: (s) => s.queue?.kind === "photo" && s.hasPhoto && !s.placeholder,
-  changed: (s) => s.queue?.kind === "changed",
-  all: () => true,
-};
-const suggestions = computed(() => overview.value?.suggestions ?? []);
-const inStep = computed(() => (reviewStep.value ? suggestions.value.filter((s) => s.steps.includes(reviewStep.value!)) : []));
-const counts = computed(() => Object.fromEntries(filters.map((f) => [f, inStep.value.filter(matches[f]).length])) as Record<Filter, number>);
-const chosenFilter = ref<Filter>();
-// Contacts without a photo first, while there are some: a choice there adds a face rather than swapping one.
-const filter = computed<Filter>(() => (step.value !== "photos" ? "all" : (chosenFilter.value ?? (counts.value.noPhoto ? "noPhoto" : "all"))));
-const search = ref("");
-const fold = (text: string) => text.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
-const queue = computed(() => inStep.value.filter(matches[filter.value]).filter((s) => !search.value.trim() || fold(s.name).includes(fold(search.value.trim()))));
-watch(step, () => (search.value = ""));
-
-// What each card has ticked, kept while moving between steps and pages.
-const picks = reactive<Record<string, ProfilePick>>({});
-/** When each card's sync photos came, and which profiles it suggested: a card starts afresh when a later sync or a search (issue #104) changes them. */
-const queuedAt: Record<string, string | undefined> = {};
-const suggested: Record<string, string> = {};
-watch(
-  suggestions,
-  (list) => {
-    for (const s of list) {
-      const ids = new Set(s.candidates.map((c) => c.person.id));
-      const pick = picks[s.contactId];
-      const key = [...ids].join();
-      const grew = suggested[s.contactId] !== undefined && suggested[s.contactId] !== key && !pick?.ticked.length;
-      if (!pick || grew || pick.ticked.some((id) => !ids.has(id)) || queuedAt[s.contactId] !== s.queue?.addedAt) picks[s.contactId] = initialPick(s);
-      queuedAt[s.contactId] = s.queue?.addedAt;
-      suggested[s.contactId] = key;
-    }
-  },
-  { immediate: true }
-);
-const setPick = (contactId: string, pick: ProfilePick) => (picks[contactId] = pick);
-
-const count = (key: Step) => (key === "profiles" || key === "photos" || key === "search" ? overview.value?.steps[key] : undefined);
+const count = (key: Step) => (key === "review" ? overview.value?.suggestions.length : undefined);
 const runLabel = computed(() => (running.value ? `${Math.floor(run.progress)}%` : ""));
 const menuOpen = ref(false);
 </script>
@@ -180,7 +116,7 @@ const menuOpen = ref(false);
     </template>
 
     <div class="flex flex-col gap-4">
-      <!-- The stepper; on a phone, folded into "Step N of 6" with the steps in a menu. -->
+      <!-- The stepper; on a phone, folded into "Step N of M" with the steps in a menu. -->
       <nav :aria-label="$t('wizard.label')" data-testid="wizard-steps">
         <ol class="hidden items-center gap-2 md:flex">
           <template v-for="(key, i) in steps" :key="key">
@@ -206,7 +142,7 @@ const menuOpen = ref(false);
         </ol>
         <div class="md:hidden">
           <button type="button" class="flex w-full items-center gap-3 rounded-box border border-base-300 bg-base-100 px-3 py-2 text-left" :aria-expanded="menuOpen" @click="menuOpen = !menuOpen">
-            <span class="radial-progress text-[10px] text-primary" :style="{ '--value': ((index + 1) / steps.length) * 100, '--size': '2rem', '--thickness': '3px' }" aria-hidden="true">{{ index + 1 }}/6</span>
+            <span class="radial-progress text-[10px] text-primary" :style="{ '--value': ((index + 1) / steps.length) * 100, '--size': '2rem', '--thickness': '3px' }" aria-hidden="true">{{ index + 1 }}/{{ steps.length }}</span>
             <span class="flex-1"
               ><span class="block text-xs text-base-content/60">{{ $t("wizard.stepOf", { step: index + 1, total: steps.length }) }}</span><b>{{ $t(`wizard.steps.${step}`) }}</b></span
             ><ChevronDown class="size-4" aria-hidden="true" />
@@ -228,65 +164,9 @@ const menuOpen = ref(false);
       </header>
 
       <SourceOrder v-if="step === 'sources'" />
-      <RunTab v-else-if="step === 'run'" @review="go('photos')" @sources="go('sources')" />
+      <RunTab v-else-if="step === 'run'" @review="go('review')" @sources="go('sources')" />
       <SyncSummary v-else-if="step === 'summary'" :overview="overview" @run="go('run')" />
-      <template v-else-if="overview">
-        <details v-if="step === 'profiles'" class="rounded-box border border-base-300 bg-base-100 px-4 py-3" data-testid="find-more">
-          <summary class="cursor-pointer text-sm font-semibold">{{ $t("sync.findNew") }}</summary>
-          <p class="mt-1 text-sm text-base-content/60">{{ $t("sync.findNewLead") }}</p>
-          <ProfileSources class="mt-3" :overview="overview" @changed="load" />
-        </details>
-        <div v-if="inStep.length" class="flex flex-wrap items-center gap-2" data-testid="review-filters">
-          <div v-if="step === 'photos'" class="flex flex-wrap gap-2" role="group" :aria-label="$t('sync.filters.label')">
-            <template v-for="f in filters" :key="f">
-              <button
-                v-if="counts[f] || f === 'all' || f === filter"
-                type="button"
-                class="btn btn-sm rounded-full"
-                :class="f === filter ? 'btn-primary' : 'btn-ghost border-base-300'"
-                :aria-pressed="f === filter"
-                @click="chosenFilter = f"
-              >
-                {{ $t(`sync.filters.${f}`) }}<span class="badge badge-sm" :class="f === filter ? 'badge-ghost' : ''">{{ number(counts[f], locale) }}</span>
-              </button>
-            </template>
-          </div>
-          <label class="input input-sm w-full sm:ml-auto sm:w-56">
-            <Search class="size-4 opacity-50" aria-hidden="true" /><input v-model="search" type="search" :placeholder="$t('sync.filters.search')" :aria-label="$t('sync.filters.search')" />
-          </label>
-        </div>
-        <template v-if="queue.length">
-          <ProfileList
-            v-if="view === 'list' || step !== 'photos'"
-            :queue="queue"
-            :picks="picks"
-            :bulk="overview.bulk"
-            :login-search="overview.loginSearch"
-            :mode="reviewStep"
-            @update:pick="setPick"
-            @changed="load"
-          >
-            <template v-if="step === 'photos'" #view>
-              <div class="join" role="group" :aria-label="$t('profiles.view.label')">
-                <button type="button" class="btn join-item btn-sm btn-active" :aria-label="$t('profiles.view.list')" :title="$t('profiles.view.list')" aria-pressed="true"><List class="size-4" /></button>
-                <button type="button" class="btn join-item btn-sm" :aria-label="$t('profiles.view.single')" :title="$t('profiles.view.single')" aria-pressed="false" @click="view = 'single'"><SquareStack class="size-4" /></button>
-              </div>
-            </template>
-          </ProfileList>
-          <template v-else>
-            <div class="flex justify-end">
-              <div class="join" role="group" :aria-label="$t('profiles.view.label')">
-                <button type="button" class="btn join-item btn-sm" :aria-label="$t('profiles.view.list')" :title="$t('profiles.view.list')" aria-pressed="false" @click="view = 'list'"><List class="size-4" /></button>
-                <button type="button" class="btn join-item btn-sm btn-active" :aria-label="$t('profiles.view.single')" :title="$t('profiles.view.single')" aria-pressed="true"><SquareStack class="size-4" /></button>
-              </div>
-            </div>
-            <ProfileReview :key="queue[0].contactId" :suggestion="queue[0]" :pick="picks[queue[0].contactId]" :total="queue.length" mode="photos" @update:pick="setPick(queue[0].contactId, $event)" @done="load" />
-          </template>
-        </template>
-        <p v-else class="rounded-box border border-base-300 bg-base-100 p-8 text-center text-sm text-base-content/60" data-testid="step-empty">
-          {{ search.trim() ? $t("sync.filters.empty", { query: search.trim() }) : $t(`wizard.empty.${step}`) }}
-        </p>
-      </template>
+      <ReviewInbox v-else-if="overview" :overview="overview" @changed="load" />
       <div v-else-if="loadError" class="flex flex-col items-center gap-3 py-12 text-sm text-base-content/60">
         {{ $t("contacts.errors.load") }}<button type="button" class="btn btn-sm" @click="load"><RefreshCw class="size-4" />{{ $t("contacts.retry") }}</button>
       </div>

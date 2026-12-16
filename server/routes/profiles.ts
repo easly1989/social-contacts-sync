@@ -2,7 +2,7 @@ import crypto from "crypto";
 import express, { Request, Response } from "express";
 import { Client, WAState } from "whatsapp-web.js";
 
-import { Contact, ContactResult, Coverage, LinkedNetworks, LoginSearchResult, LoginSearchState, PinnedProfiles, ProfileBulkState, ProfileLinkRequest, ProfileScanState, ProfileSearchState, ProfileSuggestion, ProfilesOverview, ReviewStep, SocialNetwork, SocialPerson, SourceId } from "../../interfaces/api";
+import { Contact, ContactResult, Coverage, LinkedNetworks, LoginSearchResult, LoginSearchState, PinnedProfiles, ProfileBulkState, ProfileLinkRequest, ProfileScanState, ProfileSearchState, ProfileSuggestion, ProfilesOverview, SocialNetwork, SocialPerson, SourceId } from "../../interfaces/api";
 import { getFromCache, setInCache } from "../src/cache";
 import { OAuth2Client } from "../src/gapi";
 import { ContactsApi, peopleContactsApi } from "../src/cleanup/people";
@@ -180,7 +180,7 @@ export function profilesRouter(options: Options = {}): express.Router {
   }
 
   /**
-   * To review: one card per contact with suggested profiles or photos a sync sent there (issue #82),
+   * The review inbox (issue #118): one card per contact with suggested profiles or photos a sync sent there (issue #82),
    * offering only photos worth it, and one per contact without a photo (issue #104).
    */
   function suggestions(sessionId: string, data: ProfilesData, list: Contact[], queue: QueueData): ProfileSuggestion[] {
@@ -227,12 +227,8 @@ export function profilesRouter(options: Options = {}): express.Router {
       .map(({ contact: c, candidates, entry }) => {
         const linked = onContact(c).filter((p) => !candidates.some((s) => s.person.id === p.id) && worthPerson(c)(p));
         const now = linkedSince(c).filter((id) => linked.some((p) => p.id === id));
-        const photos = Boolean(entry) || (!real(c) && linked.length > 0) || now.length > 0;
         const searches = Object.entries(data.loginSearched[c.id] ?? {}) as [SocialNetwork, string[]][];
         const searched = searches.map(([network, ids]) => ({ network, found: ids.length, toLink: candidates.filter((s) => ids.includes(s.person.id)).length }));
-        // Profiles its own search found keep a card in To search, where they were looked for, until it is answered.
-        const found = new Set(searches.flatMap(([, ids]) => ids));
-        const fromSearch = !photos && candidates.length > 0 && candidates.every((s) => found.has(s.person.id));
         return {
           contactId: c.id,
           name: c.name ?? "",
@@ -245,16 +241,11 @@ export function profilesRouter(options: Options = {}): express.Router {
           linked,
           ...(entry ? { queue: publicEntry(entry) } : {}),
           ...(real(c) && fromPin(c) ? { currentFrom: fromPin(c) } : {}),
-          steps: fromSearch ? ["search"] : reviewSteps(candidates.length > 0, photos),
           ...(now.length ? { linkedNow: now } : {}),
           ...(searched.length ? { searched } : {}),
         };
       });
   }
-
-  /** The Sync steps a card belongs to (issue #107): with nothing to link or pick, it waits in To search. */
-  const reviewSteps = (profiles: boolean, photos: boolean): ReviewStep[] =>
-    profiles || photos ? [...(profiles ? ["profiles" as const] : []), ...(photos ? ["photos" as const] : [])] : ["search"];
 
   const searchState = (req: Request): ProfileSearchState =>
     getFromCache(req.sessionID, "profiles_search") ?? { running: false, networks: [], checked: 0, total: 0, found: {} };
@@ -270,7 +261,6 @@ export function profilesRouter(options: Options = {}): express.Router {
     const list = await contacts(req, api);
     const networks: SocialNetwork[] = ["instagram", "linkedin", "facebook", "bluesky", "mastodon", "github"];
     const cards = suggestions(req.sessionID, data, list, await reviewQueue(req.sessionID, list));
-    const count = (step: ReviewStep) => cards.filter((c) => c.steps.includes(step)).length;
     return {
       sources: networks.map((network) => ({
         network,
@@ -285,7 +275,6 @@ export function profilesRouter(options: Options = {}): express.Router {
       linked: data.linked.map(({ previousPhoto: _p, addedLink: _a, ...rest }) => rest).reverse(),
       bulk: getFromCache(req.sessionID, "profiles_bulk"),
       loginSearch: getFromCache(req.sessionID, "profiles_login_search"),
-      steps: { profiles: count("profiles"), photos: count("photos"), search: count("search") },
     };
   }
 
@@ -368,7 +357,6 @@ export function profilesRouter(options: Options = {}): express.Router {
         for (const source of sources) readySources.add(source);
       }
       const cards = suggestions(sessionId, data, list, queue);
-      const waiting = cards.filter((s) => s.queue?.kind !== "changed" || s.candidates.length);
       const lastSearch = Object.values(data.searches).sort().pop();
       const whatsapp = await whatsappCount(sessionId, list);
       const body: Coverage = {
@@ -377,8 +365,8 @@ export function profilesRouter(options: Options = {}): express.Router {
         ready,
         readySources: [...readySources].sort(),
         noSource: list.length - withPhoto - ready,
-        toReview: waiting.length,
-        toReviewWithoutPhoto: waiting.filter((s) => !s.hasPhoto).length,
+        toReview: cards.length,
+        toReviewWithoutPhoto: cards.filter((s) => !s.hasPhoto).length,
         changed: cards.filter((s) => s.queue?.kind === "changed").length,
         ...(lastSearch ? { lastSearch } : {}),
         linkedProfiles,
@@ -396,15 +384,14 @@ export function profilesRouter(options: Options = {}): express.Router {
     res.send((await scanStates(req, loadProfiles(req.sessionID))) ?? []);
   });
 
-  // How many contacts wait in Profiles and Photos, for the sidebar (issues #81, #107).
+  // How many contacts wait in the review inbox, for the sidebar (issues #81, #118).
   router.get("/profiles/count", async (req: Request, res: Response) => {
     const data = loadProfiles(req.sessionID);
     const api = google(req, res);
     if (!api) return;
     try {
       const list = await contacts(req, api);
-      // What waits for a decision (issue #107): the contacts with nothing found wait in To search, without a badge.
-      res.send({ count: suggestions(req.sessionID, data, list, await reviewQueue(req.sessionID, list)).filter((c) => !c.steps.includes("search")).length });
+      res.send({ count: suggestions(req.sessionID, data, list, await reviewQueue(req.sessionID, list)).length });
     } catch (e) {
       failed(req, res, "Counting profiles to review", e);
     }
@@ -497,7 +484,7 @@ export function profilesRouter(options: Options = {}): express.Router {
    * profile's photo if asked (issue #65: several profiles per contact). The
    * card's other profiles are remembered as not this contact.
    */
-  async function linkContact(sessionId: string, api: ContactsApi, request: ProfileLinkRequest): Promise<{ linked: StoredLinked[]; photoSet: boolean }> {
+  async function linkContact(sessionId: string, api: ContactsApi, request: ProfileLinkRequest): Promise<{ linked: StoredLinked[]; photoSet: boolean; decision?: { runId: string; index: number } }> {
     // Older answers first, so this one joins the right Review entry (issue #84).
     migrateReviewHistory(sessionId);
     const data = loadProfiles(sessionId);
@@ -557,6 +544,7 @@ export function profilesRouter(options: Options = {}): express.Router {
     );
     // What changed is a decision in History, where undo puts the photo, the links and the pin back (issue #84).
     const profiles = [...people.map((p) => ({ url: p.url, network: p.network as string })), ...(lookup ? [{ url: lookup.link.url, network: lookup.link.network as string }] : [])].map((p) => ({ ...p, ...(added.includes(p.url) ? { added: true } : {}) }));
+    let decision: { runId: string; index: number } | undefined;
     if (photoSet || added.length) {
       const result: ContactResult = {
         contactId,
@@ -565,14 +553,15 @@ export function profilesRouter(options: Options = {}): express.Router {
         ...(photoSet ? { source: chosen!.source, ...(chosen!.matchedBy ? { matchedBy: chosen!.matchedBy } : {}), previousPin } : {}),
         ...(profiles.length ? { profiles } : {}),
       };
-      recordDecision(sessionId, result, { photo: photoSet ? chosen!.photo : undefined, previous: previousPhoto ?? undefined }, new Date(at));
+      const run = recordDecision(sessionId, result, { photo: photoSet ? chosen!.photo : undefined, previous: previousPhoto ?? undefined }, new Date(at));
+      decision = { runId: run.id, index: run.results.length - 1 };
     }
     const current = loadProfiles(sessionId);
     current.linked.push(...linked);
     current.skipped = current.skipped.filter((id) => id !== contactId);
     if (request.rejectIds?.length) current.rejected[contactId] = [...new Set([...(current.rejected[contactId] ?? []), ...request.rejectIds])];
     saveProfiles(sessionId, current);
-    return { linked, photoSet };
+    return { linked, photoSet, decision };
   }
 
   /**
@@ -635,7 +624,7 @@ export function profilesRouter(options: Options = {}): express.Router {
     const requests = (Array.isArray(req.body?.items) ? req.body.items : []).map(linkRequest).filter((r: ProfileLinkRequest | undefined): r is ProfileLinkRequest => Boolean(r));
     if (!requests.length) return res.status(400).send({ error: "invalid_request" });
     const sessionId = req.sessionID;
-    const state: ProfileBulkState = { running: true, done: 0, total: requests.length, contacts: 0, profiles: 0, failed: [] };
+    const state: ProfileBulkState = { running: true, done: 0, total: requests.length, contacts: 0, profiles: 0, photos: 0, failed: [] };
     setInCache(sessionId, "profiles_bulk", state);
     setInCache(sessionId, "profiles_bulk_stop", false);
     const sleep = options.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
@@ -646,9 +635,15 @@ export function profilesRouter(options: Options = {}): express.Router {
           break;
         }
         try {
-          const { linked } = await linkContact(sessionId, api, request);
+          const { linked, photoSet, decision } = await linkContact(sessionId, api, request);
           state.contacts++;
+          if (photoSet) state.photos++;
           state.profiles += linked.filter((l) => request.personIds.includes(l.person.id)).length;
+          if (decision) {
+            const group = (state.undo ??= []).find((g) => g.runId === decision.runId);
+            if (group) group.indexes.push(decision.index);
+            else state.undo.push({ runId: decision.runId, indexes: [decision.index] });
+          }
         } catch (e) {
           state.failed.push({ contactId: request.contactId, name: request.name ?? request.contactId, error: googleErrorMessage(e) });
           // Without the sign-in, the rest would fail the same way.
@@ -669,7 +664,7 @@ export function profilesRouter(options: Options = {}): express.Router {
 
   router.post("/profiles/link_many/stop", (req: Request, res: Response) => {
     setInCache(req.sessionID, "profiles_bulk_stop", true);
-    res.send(bulkState(req) ?? { running: false, done: 0, total: 0, contacts: 0, profiles: 0, failed: [] });
+    res.send(bulkState(req) ?? { running: false, done: 0, total: 0, contacts: 0, profiles: 0, photos: 0, failed: [] });
   });
 
   /*
@@ -741,6 +736,19 @@ export function profilesRouter(options: Options = {}): express.Router {
     saveProfiles(req.sessionID, data);
     res.send({ ok: true });
   });
+
+  // Skip, or take back a skip, for many contacts at once (issue #118): the inbox's "Skip all" and its Undo.
+  for (const [route, skip] of [["skip_many", true], ["unskip", false]] as const) {
+    router.post(`/profiles/${route}`, (req: Request, res: Response) => {
+      if (!jsonOnly(req, res)) return;
+      const ids: string[] = (Array.isArray(req.body?.contactIds) ? req.body.contactIds : []).filter((id: unknown): id is string => typeof id === "string" && /^people\/[\w-]+$/.test(id));
+      if (!ids.length) return res.status(400).send({ error: "invalid_request" });
+      const data = loadProfiles(req.sessionID);
+      data.skipped = [...data.skipped.filter((id) => !ids.includes(id)), ...(skip ? ids : [])];
+      saveProfiles(req.sessionID, data);
+      res.send({ ok: true, count: ids.length });
+    });
+  }
 
   // "Keep current" (another photo) or "Keep this" (changed outside the app): the contact leaves To review (issue #82).
   router.post("/profiles/keep", (req: Request, res: Response) => {

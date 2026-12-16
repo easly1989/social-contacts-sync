@@ -119,9 +119,7 @@ test("import, search and scan feed one review queue; link with photo, then undo"
     ]
   );
   assert.equal(overview.sources.find((s: any) => s.network === "linkedin").people, 1);
-  // Each card's Sync steps (issue #107): profiles to link, or nothing found yet.
-  assert.deepEqual(overview.suggestions.map((s: any) => s.steps), [["profiles"], ["search"], ["profiles"]]);
-  assert.deepEqual(overview.steps, { profiles: 2, photos: 0, search: 1 });
+  assert.deepEqual(await call("GET", "/profiles/count"), { status: 200, json: { count: 3 } });
 
   // Link Elena's Instagram with its photo; her old photo is kept for undo.
   const linked = await call("POST", "/profiles/link", { contactId: "people/ec", personId: "instagram:elena_conti", usePhoto: true });
@@ -212,6 +210,42 @@ test("a kept photo is never replaced from Find profiles; the links are added (is
   assert.deepEqual(google.people.get("people/ec")!.urls, [{ value: "https://instagram.com/elena_conti", type: "profile" }]);
 });
 
+test("inbox: a bulk apply reports its own History entries and skips kept photos; Skip all is undone (issue #118)", async (t) => {
+  const { google, call, undo } = await start(t, "profiles-118");
+  await call("POST", "/profiles/scan/start", { network: "instagram", acceptRisk: true });
+  // Decided by hand first: it shares the Review entry but is not part of the batch.
+  await call("POST", "/profiles/link", { contactId: "people/ec", personIds: ["instagram:elena_conti"], usePhoto: true });
+  const wa = Buffer.alloc(1500, 4).toString("base64");
+  queuePhotos("profiles-118", { id: "people/dg", name: "Davide Gallo" }, "photo", [{ photo: wa, source: "whatsapp", matchedBy: "+39 338 555 0412" }]);
+  queuePhotos("profiles-118", { id: "people/m", name: "Mamma" }, "photo", [{ photo: wa, source: "whatsapp", matchedBy: "+39 333 2" }]);
+  google.photos.set("people/m", "T0xM");
+  setKeptPhoto("profiles-118", "people/m", true);
+  const photoFrom = (await call("GET", "/profiles")).json.suggestions.find((s: any) => s.contactId === "people/dg").queue.photos[0].id;
+
+  const items = [{ contactId: "people/dg", name: "Davide Gallo", personIds: [], photoFrom }, { contactId: "people/m", name: "Mamma", personIds: [], photoFrom }];
+  assert.equal((await call("POST", "/profiles/link_many", { items })).status, 200);
+  for (let i = 0; i < 50 && (await call("GET", "/profiles")).json.bulk.running; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  const { bulk } = (await call("GET", "/profiles")).json;
+  assert.equal(bulk.contacts, 2);
+  assert.equal(google.photos.get("people/dg"), wa);
+  // The kept photo is never written: Mamma leaves no entry, so the batch is Davide's alone.
+  assert.equal(google.photos.get("people/m"), "T0xM");
+  assert.equal(bulk.undo.length, 1);
+  assert.deepEqual(bulk.undo[0].indexes, [1]);
+  await undo(bulk.undo[0].runId, bulk.undo[0].indexes);
+  assert.equal(google.photos.has("people/dg"), false);
+  assert.equal(google.photos.get("people/ec"), jpeg.toString("base64"));
+
+  // Skip all, and take it back.
+  const names = async () => (await call("GET", "/profiles")).json.suggestions.map((s: any) => s.contactId).sort();
+  const before = await names();
+  assert.deepEqual(await call("POST", "/profiles/skip_many", { contactIds: ["people/dg", "people/m"] }), { status: 200, json: { ok: true, count: 2 } });
+  assert.deepEqual(await names(), before.filter((id: string) => !["people/dg", "people/m"].includes(id)));
+  assert.equal((await call("POST", "/profiles/unskip", { contactIds: ["people/dg", "people/m"] })).status, 200);
+  assert.deepEqual(await names(), before);
+  assert.equal((await call("POST", "/profiles/skip_many", { contactIds: ["../etc"] })).status, 400);
+});
+
 test("links with a photo from before pins become pins once (issue #78)", async (t) => {
   const { call } = await start(t, "profiles-78");
   await call("POST", "/profiles/scan/start", { network: "instagram", acceptRisk: true });
@@ -244,8 +278,8 @@ test("desktop: linking reads an Instagram photo with the login; a preview never 
 
 test("To review: a linked profile's photo is a candidate, applied and pinned without linking again (issue #81)", async (t) => {
   const { google, call, undo, base } = await start(t, "profiles-81");
-  // Before any profile is read, the contacts without a photo wait in To search, without a badge (issue #107).
-  assert.deepEqual(await call("GET", "/profiles/count"), { status: 200, json: { count: 0 } });
+  // Before any profile is read, the contacts without a photo are in the inbox already (issue #118).
+  assert.deepEqual(await call("GET", "/profiles/count"), { status: 200, json: { count: 2 } });
   await call("POST", "/profiles/scan/start", { network: "instagram", acceptRisk: true });
   await call("POST", "/profiles/link", { contactId: "people/ec", personIds: ["instagram:elena_conti"] });
   await call("POST", "/profiles/import?network=linkedin", "First Name,Last Name,URL\nElena,Conti,https://www.linkedin.com/in/elenaconti", "text/plain");
@@ -255,9 +289,9 @@ test("To review: a linked profile's photo is a candidate, applied and pinned wit
   const elena = (await call("GET", "/profiles")).json.suggestions.find((s: any) => s.contactId === "people/ec");
   assert.deepEqual(elena.candidates.map((c: any) => c.person.id), ["linkedin:elenaconti"]);
   assert.deepEqual(elena.linked.map((p: any) => p.id), ["instagram:elena_conti"]);
-  // Linked from To review since the last sync: its photo waits in Photos, marked "linked now" (issue #107).
-  assert.deepEqual([elena.steps, elena.linkedNow], [["profiles", "photos"], ["instagram:elena_conti"]]);
-  assert.deepEqual(await call("GET", "/profiles/count"), { status: 200, json: { count: 1 } });
+  // Linked from the inbox since the last sync: its photo is among the choices, marked "linked now" (issue #107).
+  assert.deepEqual(elena.linkedNow, ["instagram:elena_conti"]);
+  assert.deepEqual(await call("GET", "/profiles/count"), { status: 200, json: { count: 3 } });
 
   // Only the photo: LinkedIn isn't her, Instagram is linked already.
   const confirmed = await call("POST", "/profiles/link", { contactId: "people/ec", personIds: [], photoFrom: "instagram:elena_conti", rejectIds: ["linkedin:elenaconti"] });
@@ -266,7 +300,7 @@ test("To review: a linked profile's photo is a candidate, applied and pinned wit
   assert.equal(google.photos.get("people/ec"), jpeg.toString("base64"));
   assert.equal(google.people.get("people/ec")!.urls!.length, 1);
   assert.equal(getPins("profiles-81")["people/ec"].matchedBy, "instagram.com/elena_conti");
-  assert.deepEqual(await call("GET", "/profiles/count"), { status: 200, json: { count: 0 } });
+  assert.deepEqual(await call("GET", "/profiles/count"), { status: 200, json: { count: 2 } });
 
   // Undo puts the photo back and leaves the link that was there.
   const [review] = (await call("GET", "/runs")).json;
@@ -304,8 +338,8 @@ test("To review: photos a sync sent there are cards; Use applies and pins, Keep 
     { photo: gr, source: "gravatar", matchedBy: "elena@example.com" },
   ]);
   queuePhotos("profiles-82", { id: "people/m", name: "Mamma" }, "photo", [{ photo: wa, source: "whatsapp", matchedBy: "+39 333 2" }]);
-  // Davide, without a photo and nothing found, waits in To search, without a badge (issue #107).
-  assert.deepEqual(await call("GET", "/profiles/count"), { status: 200, json: { count: 2 } });
+  // Davide, without a photo and nothing found, is in the inbox too (issue #118).
+  assert.deepEqual(await call("GET", "/profiles/count"), { status: 200, json: { count: 3 } });
 
   const cards = (await call("GET", "/profiles")).json.suggestions;
   const elena = cards.find((s: any) => s.contactId === "people/ec");
@@ -333,9 +367,8 @@ test("To review: photos a sync sent there are cards; Use applies and pins, Keep 
   assert.deepEqual(await call("POST", "/profiles/keep", { contactId: "people/m" }), { status: 200, json: { ok: true } });
   assert.deepEqual(loadQueue("profiles-82").dismissed["people/m"], [photoHash(wa)]);
   assert.equal(google.photos.has("people/m"), false);
-  // Mamma is still without a photo: her card moves to To search, without the sync's photo (issue #107).
-  assert.deepEqual(await call("GET", "/profiles/count"), { status: 200, json: { count: 0 } });
-  assert.deepEqual((await call("GET", "/profiles")).json.steps, { profiles: 0, photos: 0, search: 2 });
+  // Mamma is still without a photo: her card stays, without the sync's photo.
+  assert.deepEqual(await call("GET", "/profiles/count"), { status: 200, json: { count: 2 } });
   assert.equal((await call("POST", "/profiles/keep", { contactId: "people/m" })).status, 404);
 });
 
@@ -504,8 +537,8 @@ test("Dashboard: the address book in three parts and what to do next, from store
     status: 200,
     json: {
       total: 4, withPhoto: 1, ready: 2, readySources: ["links", "whatsapp"], noSource: 1,
-      // Davide's photo, and Mamma and Nora without one (issue #104).
-      toReview: 3, toReviewWithoutPhoto: 3, changed: 1,
+      // One count, as the sidebar's (issue #118): Davide's photo, Elena's changed one, and Mamma and Nora without one (issue #104).
+      toReview: 4, toReviewWithoutPhoto: 3, changed: 1,
       lastSearch: "2026-10-10T09:00:00.000Z", linkedProfiles: 1, linkedContacts: 1,
     },
   });
@@ -558,8 +591,8 @@ test("To review: searching a contact's name with the login, one card or the sele
   assert.deepEqual(desktopCalls, ["search instagram Davide Gallo"]);
   const davide = (await call("GET", "/profiles")).json.suggestions.find((s: any) => s.contactId === "people/dg");
   assert.deepEqual(davide.candidates.map((c: any) => [c.person.id, c.person.source]), [["instagram:davide.gallo", "loginSearch"]]);
-  // Found by its own search, the card stays in To search and says what each site found.
-  assert.deepEqual([davide.steps, davide.searched], [["search"], [{ network: "instagram", found: 3, toLink: 1 }]]);
+  // Found by its own search, the card says what each site found.
+  assert.deepEqual(davide.searched, [{ network: "instagram", found: 3, toLink: 1 }]);
   assert.deepEqual((await call("POST", "/profiles/login-search", { contactId: "people/dg", network: "x" })).status, 400);
 
   // The selected cards in the background; a site that says no rests for the rest of the run.

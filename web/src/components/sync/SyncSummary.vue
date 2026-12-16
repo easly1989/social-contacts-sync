@@ -15,7 +15,7 @@ import { resetRun, run, startRun } from "../../runState";
 import { sourceInfo } from "../../sources";
 import { ProfilesOverview, SocialNetwork, SourceId, SourceKey } from "../../../../interfaces/api";
 
-// Sync › Summary (issue #107): what the session did, what didn't finish with its fix, the report and undo.
+// Sync › Summary (issues #107, #118): what the session did, what didn't finish with its fix, the report and undo.
 const props = defineProps<{ overview?: ProfilesOverview }>();
 const emit = defineEmits<{ run: [] }>();
 const { t, locale } = useI18n();
@@ -48,11 +48,10 @@ async function readAgain(network: string): Promise<void> {
 
 <template>
   <div class="space-y-5" data-testid="sync-summary">
-    <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+    <div class="grid grid-cols-2 gap-4 lg:grid-cols-3">
       <StatTile :label="$t('summary.applied')" :value="number(applied, locale)" tone="text-success" />
       <StatTile :label="$t('summary.linked')" :value="number(linkedSince, locale)" tone="text-primary" />
-      <StatTile :label="$t('summary.photos')" :value="number(overview?.steps.photos ?? 0, locale)" />
-      <StatTile :label="$t('summary.search')" :value="number(overview?.steps.search ?? 0, locale)" />
+      <StatTile :label="$t('summary.review')" :value="number(overview?.suggestions.length ?? 0, locale)" />
     </div>
 
     <section v-if="unfinished.length" class="rounded-box border border-warning/40 bg-base-100 p-5" data-testid="summary-unfinished">

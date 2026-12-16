@@ -58,9 +58,8 @@ test("full flow: WhatsApp QR, Google sign-in, sync options, progress, done", asy
   // Google's callback returns to /options, which is now the app's sync page.
   await page.getByRole("button", { name: "Sign in with Google" }).click();
   await expect(page).toHaveURL(/\/app\/sync$/);
-  // The first step is Sources; Next leads through Profiles to the sync.
+  // The first step is Sources; Next leads to the sync.
   await expect(page.getByTestId("wizard-step-sources")).toHaveAttribute("aria-current", "step");
-  await page.getByTestId("wizard-next").click();
   await page.getByTestId("wizard-next").click();
   await expect(page.getByTestId("wizard-step-run")).toHaveAttribute("aria-current", "step");
   // Options, not modes (issue #82): three on, "I decide every contact" off; the last two wait under Advanced (issue #107).
@@ -129,7 +128,7 @@ test("full flow: WhatsApp QR, Google sign-in, sync options, progress, done", asy
 
   // Start reviewing opens Photos; New sync goes back to the options.
   await page.getByRole("button", { name: "Review 3 contacts" }).click();
-  await expect(page).toHaveURL(/step=photos$/);
+  await expect(page).toHaveURL(/step=review$/);
   await page.getByTestId("wizard-step-run").click();
   await page.getByRole("button", { name: "New sync" }).click();
   await expect(page.getByRole("button", { name: "Start sync" })).toBeVisible();

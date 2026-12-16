@@ -50,7 +50,8 @@ app.use(
 );
 
 const secret = process.env.SESSION_SECRET || "secret";
-app.use(bodyParser.json());
+// Apply all safe (issue #118) sends one item per contact: well past the default 100 kB for a big address book.
+app.use(bodyParser.json({ limit: "2mb" }));
 app.use(cookieParser(secret));
 app.use(
   session({

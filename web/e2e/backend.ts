@@ -2,26 +2,11 @@ import { mkdirSync } from "fs";
 import path from "path";
 import { Page, Request, Route, WebSocketRoute, expect } from "@playwright/test";
 
-import { Coverage, LinkedNetworks, PinnedProfiles, ProfileScanState, ProfilesOverview, ProfileSuggestion, ReviewStep, Contact, ContactLabel, TelegramState, CleanupActionSummary, CleanupScan, DesktopInfo, EventType, MergeRequest, GoogleAccount, GoogleStats, RunRecord, SessionStatus, UpdateCheck } from "../../interfaces/api";
+import { Coverage, LinkedNetworks, PinnedProfiles, ProfileScanState, ProfilesOverview, ProfileSuggestion, Contact, ContactLabel, TelegramState, CleanupActionSummary, CleanupScan, DesktopInfo, EventType, MergeRequest, GoogleAccount, GoogleStats, RunRecord, SessionStatus, UpdateCheck } from "../../interfaces/api";
 import { avatars } from "./avatars";
 
-/** Sync's address book as tests write it: the steps each card belongs to are worked out when served, as the server does (issue #107). */
-export type FakeSuggestion = Omit<ProfileSuggestion, "steps"> & { steps?: ReviewStep[] };
-export type FakeProfiles = Omit<ProfilesOverview, "steps" | "suggestions"> & { suggestions: FakeSuggestion[] };
-
-function withSteps(data: FakeProfiles): ProfilesOverview {
-  const suggestions = data.suggestions.map((s): ProfileSuggestion => {
-    if (s.steps) return s as ProfileSuggestion;
-    const profiles = s.candidates.length > 0;
-    const photos = Boolean(s.queue) || Boolean(s.linkedNow?.length) || ((!s.hasPhoto || Boolean(s.placeholder)) && Boolean(s.linked?.length));
-    // Profiles found by the card's own search keep it in To search.
-    const fromSearch = !photos && profiles && Boolean(s.searched?.length) && s.candidates.every((c) => c.person.source === "loginSearch");
-    if (fromSearch) return { ...s, steps: ["search"] };
-    return { ...s, steps: profiles || photos ? [...(profiles ? ["profiles" as const] : []), ...(photos ? ["photos" as const] : [])] : ["search"] };
-  });
-  const count = (step: ReviewStep) => suggestions.filter((s) => s.steps.includes(step)).length;
-  return { ...data, suggestions, steps: { profiles: count("profiles"), photos: count("photos"), search: count("search") } };
-}
+/** Sync's address book as tests write it: what the review inbox reads (issues #61, #118). */
+export type FakeProfiles = ProfilesOverview;
 
 /**
  * A fake backend living in the browser: `/api/*` requests are answered from
@@ -89,6 +74,10 @@ export class FakeBackend {
   /** Sync's To review and Sources (issues #61, #81): what the page reads, and every request it sends. */
   profiles?: FakeProfiles;
   profileRequests: { route: string; body?: any; query?: string }[] = [];
+  /** Contacts skipped in bulk (issue #118), back with Undo. */
+  private skipped: ProfileSuggestion[] = [];
+  /** What the running bulk link was asked to do, until `finishBulk`. */
+  private bulkItems: { contactId: string; personIds: string[]; photoFrom?: string }[] = [];
   /** Sync › Sources (issue #83): profiles linked on contacts, per network. */
   linkedNetworks: LinkedNetworks = {
     contacts: 233,
@@ -329,15 +318,15 @@ export class FakeBackend {
     // Once To review has read the scans, signing in there shows here too.
     if (pathname === "/api/profiles/logins") return route.fulfill({ json: this.profiles?.scans ?? this.socialLogins });
     if (pathname === "/api/profiles/networks") return route.fulfill({ json: this.linkedNetworks });
-    if (pathname === "/api/profiles/count") return route.fulfill({ json: { count: this.profiles ? withSteps(this.profiles).suggestions.filter((s) => !s.steps.includes("search")).length : 0 } });
+    if (pathname === "/api/profiles/count") return route.fulfill({ json: { count: this.profiles?.suggestions.length ?? 0 } });
     const sub = pathname.replace("/api/profiles", "") || "/";
     // Sync reads the address book on every step (issue #107): nothing to review unless a test says so.
-    if (!this.profiles && sub === "/") return route.fulfill({ json: withSteps({ sources: [], search: { running: false, networks: [], checked: 0, total: 0, found: {} }, suggestions: [], linked: [] }) });
+    if (!this.profiles && sub === "/") return route.fulfill({ json: { sources: [], search: { running: false, networks: [], checked: 0, total: 0, found: {} }, suggestions: [], linked: [] } satisfies ProfilesOverview });
     const data = this.profiles!;
     const body = request.headers()["content-type"]?.startsWith("application/json") ? request.postDataJSON() : request.postData() ?? undefined;
     if (sub !== "/") this.profileRequests.push({ route: sub, body, query: new URL(request.url()).search });
     const drop = (contactId: string) => (data.suggestions = data.suggestions.filter((s) => s.contactId !== contactId));
-    if (sub === "/") return route.fulfill({ json: withSteps(data) });
+    if (sub === "/") return route.fulfill({ json: data });
     if (sub === "/import") {
       const network = new URL(request.url()).searchParams.get("network")!;
       const source = data.sources.find((s) => s.network === network)!;
@@ -372,8 +361,20 @@ export class FakeBackend {
       return route.fulfill({ json: { linked, photoWanted: photo, photoSet: photo } });
     }
     if (sub === "/link_many") {
-      data.bulk = { running: true, done: 0, total: body.items.length, contacts: 0, profiles: 0, failed: [] };
+      this.bulkItems = body.items;
+      data.bulk = { running: true, done: 0, total: body.items.length, contacts: 0, profiles: 0, photos: 0, failed: [] };
       return route.fulfill({ json: data.bulk });
+    }
+    if (sub === "/skip_many" || sub === "/unskip") {
+      const ids: string[] = body.contactIds;
+      if (sub === "/skip_many") {
+        this.skipped.push(...data.suggestions.filter((s) => ids.includes(s.contactId)));
+        data.suggestions = data.suggestions.filter((s) => !ids.includes(s.contactId));
+      } else {
+        data.suggestions.push(...this.skipped.filter((s) => ids.includes(s.contactId)));
+        this.skipped = this.skipped.filter((s) => !ids.includes(s.contactId));
+      }
+      return route.fulfill({ json: { ok: true, count: ids.length } });
     }
     if (sub === "/link_many/stop") {
       Object.assign(data.bulk!, { running: false, stopped: true });
@@ -413,6 +414,39 @@ export class FakeBackend {
       return route.fulfill({ json: { ok: true } });
     }
     return route.fulfill({ status: 404, json: { error: "not_found" } });
+  }
+
+  /**
+   * Ends the bulk link the page asked for (issue #118), as the server does: the contacts leave the inbox, and
+   * what was written is one Review entry in History, with its indexes in the bulk's state for Undo.
+   */
+  finishBulk(): void {
+    const data = this.profiles!;
+    const items = this.bulkItems;
+    const done = new Set(items.map((i) => i.contactId));
+    this.runs = [
+      {
+        id: "review-run",
+        startedAt: "2026-10-15T09:00:00.000Z",
+        mode: "session",
+        sources: [],
+        totalContacts: items.length,
+        counters: { added: items.length, replaced: 0, linked: 0, kept: 0, alreadyHadPhoto: 0, noMatch: 0, errors: 0 },
+        results: items.map((i) => ({ contactId: i.contactId, outcome: "added" as const, hasPhoto: Boolean(i.photoFrom) })),
+      },
+      ...this.runs,
+    ];
+    data.suggestions = data.suggestions.filter((s) => !done.has(s.contactId));
+    data.bulk = {
+      running: false,
+      done: items.length,
+      total: items.length,
+      contacts: items.length,
+      profiles: items.reduce((n, i) => n + i.personIds.length, 0),
+      photos: items.filter((i) => i.photoFrom).length,
+      failed: [],
+      undo: [{ runId: "review-run", indexes: items.map((_i, n) => n) }],
+    };
   }
 
   private contactsRoute(route: Route, pathname: string, request: Request) {

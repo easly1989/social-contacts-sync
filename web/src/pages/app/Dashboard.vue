@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
-import { ArrowRight, CircleAlert, ImagePlus, ListChecks, PinOff, RefreshCw, Search, Sparkles, UserSearch } from "lucide-vue-next";
+import { ArrowRight, CircleAlert, ImagePlus, ListChecks, RefreshCw, Search, Sparkles, UserSearch } from "lucide-vue-next";
 
 import AppShell from "../../components/AppShell.vue";
 import PhotoZoom from "../../components/PhotoZoom.vue";
@@ -65,18 +65,17 @@ const steps = computed(() => {
       count: c.toReview,
       icon: UserSearch,
       tone: "bg-primary/10 text-primary",
-      detail: c.toReviewWithoutPhoto ? t("dashboard.steps.toReviewWithoutPhoto", c.toReviewWithoutPhoto) : "",
-      to: "/app/sync?step=profiles",
+      detail: [c.toReviewWithoutPhoto ? t("dashboard.steps.toReviewWithoutPhoto", c.toReviewWithoutPhoto) : "", c.changed ? t("dashboard.steps.changed", c.changed) : ""].filter(Boolean).join(" · "),
+      to: "/app/sync?step=review",
       action: t("dashboard.review"),
     },
-    { key: "changed", count: c.changed, icon: PinOff, tone: "bg-warning/15 text-warning", detail: t("dashboard.steps.changedDetail"), to: "/app/sync?step=photos", action: t("dashboard.review") },
     {
       key: "noSource",
       count: c.noSource,
       icon: Search,
       tone: "bg-base-200 text-base-content/60",
       detail: c.lastSearch ? t("dashboard.steps.lastSearch", { when: dateTime(c.lastSearch, locale.value) }) : t("dashboard.steps.noSearchYet"),
-      to: "/app/sync?step=search",
+      to: "/app/sync?step=review",
       action: t("dashboard.steps.sources"),
     },
   ].filter((s) => s.count > 0);

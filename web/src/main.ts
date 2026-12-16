@@ -36,7 +36,7 @@ const routes: RouteRecordRaw[] = [
   { path: "/app/cleanup", component: () => import("./pages/app/Cleanup.vue") },
   { path: "/app/contacts", component: () => import("./pages/app/Contacts.vue") },
   // Find profiles is part of Sync (issue #81).
-  { path: "/app/profiles", redirect: (to) => ({ path: "/app/sync", query: { step: to.query.tab === "sources" ? "profiles" : "photos" } }) },
+  { path: "/app/profiles", redirect: { path: "/app/sync", query: { step: "review" } } },
   { path: "/app/settings", redirect: "/app/settings/general" },
   { path: "/app/settings/:section", component: () => import("./pages/app/Settings.vue") },
   { path: "/options", redirect: "/app/sync" },
