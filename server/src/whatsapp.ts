@@ -49,8 +49,12 @@ async function whatsappReachable(): Promise<boolean> {
   }
 }
 
-/** `startOver`: a link that times out is deleted once and started again, so the page gets a QR code instead of waiting for ever. */
-export function initWhatsApp(id: string, startOver = true): Client {
+/**
+ * `attempt`: a saved link that times out is started again, and when that times
+ * out too it is deleted and started once more, so the page gets a QR code
+ * instead of waiting for ever.
+ */
+export function initWhatsApp(id: string, attempt = 0): Client {
   // The desktop app keeps the linked-device session between runs.
   const dataPath = whatsappDataPath();
   const client = new Client({ ...clientOptions, ...(dataPath ? { authStrategy: new LocalAuth({ dataPath }) } : {}) });
@@ -106,12 +110,20 @@ export function initWhatsApp(id: string, startOver = true): Client {
     // E.g. no usable browser: tell the page instead of leaving it waiting.
     console.error("WhatsApp Web failed to start:", e);
     // Offline is not a dropped link: keep the saved one then.
-    if (startOver && isStartTimeout(e) && hasSavedWhatsAppSession() && getFromCache(id, "whatsapp") === client && (await whatsappReachable())) {
+    if (attempt < 2 && isStartTimeout(e) && hasSavedWhatsAppSession() && getFromCache(id, "whatsapp") === client && (await whatsappReachable())) {
       // The browser must be gone before its profile folder can be deleted.
       await Promise.race([client.destroy().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 5000).unref?.())]);
-      resetWhatsAppSession();
-      setInCache(id, "whatsapp", initWhatsApp(id, false));
-      return;
+      // Unlinked meanwhile: leave it unlinked.
+      if (getFromCache(id, "whatsapp") === client) {
+        try {
+          // The first timeout may be a slow network: only the second one deletes the link.
+          if (attempt === 1) resetWhatsAppSession();
+          setInCache(id, "whatsapp", initWhatsApp(id, attempt + 1));
+          return;
+        } catch (resetError) {
+          console.error("Could not delete the saved WhatsApp link:", resetError);
+        }
+      } else return;
     }
     if (getFromCache(id, "whatsapp") === client) deleteFromCache(id, "whatsapp");
     deleteFromCache(id, "whatsapp_qr");
