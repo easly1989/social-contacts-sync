@@ -39,7 +39,7 @@ export class FakeContacts implements ContactsApi {
   }
   async get(id: string) {
     const person = this.people.get(id);
-    if (!person) throw Object.assign(new Error("not found"), { code: 404 });
+    if (!person) throw Object.assign(new Error("not found"), { code: "404", response: { status: 404 } }); // as googleapis throws it
     return this.withPhoto(person);
   }
   async update(id: string, body: Person, fields: readonly string[]) {

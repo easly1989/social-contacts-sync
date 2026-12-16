@@ -244,6 +244,7 @@ const it: typeof en = {
     undoNumbersConfirm: "Rimettere i numeri di telefono com'erano prima di questa modifica?",
     undoMergeConfirm: "Annullare l'unione di {name}? I contatti eliminati vengono ricreati (con nuovi ID) e quello mantenuto torna com'era.",
     mergeBatch: "Uniti 0 gruppi | Unito 1 gruppo | Uniti {count} gruppi",
+    undoingLeft: "Annullamento… manca 1 gruppo | Annullamento… mancano {count} gruppi",
     undoBatchConfirm: "Annullare tutto il lotto? I contatti eliminati vengono ricreati (con nuovi ID) e quelli mantenuti tornano com'erano.",
   },
   report: {

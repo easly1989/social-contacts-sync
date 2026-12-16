@@ -15,8 +15,23 @@ const loadFailed = ref(false);
 const running = ref(false);
 /** Groups merged or skipped so far, of the ones asked. */
 const progress = ref(0);
-/** The server merges a chunk in about a minute: more groups go in several requests, into one history entry. */
-const chunkSize = 10;
+/** The server merges about this many contacts in a minute: more go in several requests, into one history entry (server: maxBatchContacts). */
+const chunkContacts = 40;
+const sizeOf = (groupId: string) => props.scan.duplicates.find((g) => g.id === groupId)?.contactIds.length ?? 2;
+
+function chunks(): { groupId: string; keepId: string }[][] {
+  const out: { groupId: string; keepId: string }[][] = [];
+  let size = 0;
+  for (const group of props.groups) {
+    if (!out.length || size + sizeOf(group.groupId) > chunkContacts) {
+      out.push([]);
+      size = 0;
+    }
+    out[out.length - 1].push(group);
+    size += sizeOf(group.groupId);
+  }
+  return out;
+}
 
 onMounted(async () => {
   try {
@@ -32,14 +47,14 @@ async function merge(): Promise<void> {
   const result: Pick<MergeBatchResult, "actionId" | "merged" | "removed" | "skipped"> = { merged: 0, removed: 0, skipped: [] };
   let summary: MergeBatchResult["summary"] | undefined;
   try {
-    for (let i = 0; i < props.groups.length; i += chunkSize) {
-      const part = await api.mergeBatch(props.groups.slice(i, i + chunkSize), result.actionId);
+    for (const chunk of chunks()) {
+      const part = await api.mergeBatch(chunk, result.actionId);
       result.actionId = part.actionId ?? result.actionId;
       result.merged += part.merged;
       result.removed += part.removed;
       result.skipped.push(...part.skipped);
       summary = part.summary;
-      progress.value = Math.min(i + chunkSize, props.groups.length);
+      progress.value += chunk.length;
     }
     emit("merged", { ...result, summary: summary! });
   } catch (e) {

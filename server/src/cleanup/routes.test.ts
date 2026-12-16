@@ -25,8 +25,8 @@ const people: Person[] = [
   { resourceName: "people/e", metadata: meta("2025-01-01T10:00:00Z"), names: [{ displayName: "Maria Esposito" }], phoneNumbers: [{ value: "+39 340 221 6527" }] },
 ];
 
-async function start(t: { after(fn: () => void): void }, sessionId: string) {
-  const google = new FakeContacts(people, { "people/b": "QkJC" });
+async function start(t: { after(fn: () => void): void }, sessionId: string, book: Person[] = people) {
+  const google = new FakeContacts(book, { "people/b": "QkJC" });
   const app = express();
   app.use(express.json());
   app.use((req, _res, next) => {
@@ -181,8 +181,6 @@ test("a batch is capped per request; later requests add to the same entry, and u
   const scan = (await call("POST", "/cleanup/scan", { region: "IT" })).json;
   const [giulia, marco] = scan.duplicates;
 
-  const tooMany = Array.from({ length: 21 }, () => ({ groupId: giulia.id, keepId: "people/c" }));
-  assert.deepEqual(await call("POST", "/cleanup/merge_batch", { groups: tooMany }), { status: 400, json: { error: "too_many_groups" } });
   // A keep that is not in the group is refused before anything is planned.
   assert.equal((await call("POST", "/cleanup/merge_batch", { groups: [{ groupId: marco.id, keepId: "people/x" }], dryRun: true })).status, 400);
 
@@ -199,6 +197,78 @@ test("a batch is capped per request; later requests add to the same entry, and u
   deleteFromCache("web-chunks", "cleanup_busy");
   assert.equal((await call("POST", `/cleanup/actions/${first.json.actionId}/undo`, {})).status, 200);
   assert.equal(google.people.size, 6);
+});
+
+/** Pairs of contacts sharing a phone number, `p<i>a` and `p<i>b`. */
+const pairs = (n: number): Person[] =>
+  Array.from({ length: n }, (_, i) =>
+    ["a", "b"].map((side) => ({ resourceName: `people/p${i}${side}`, metadata: meta("2025-01-01T10:00:00Z"), names: [{ displayName: `Person ${i}` }], phoneNumbers: [{ value: `+39 333 000 ${1000 + i}` }] }))
+  ).flat();
+
+test("a request holds about 40 contacts; a big batch is undone a few groups a request", async (t) => {
+  withEnv({ SCS_DESKTOP: undefined }, t);
+  const { google, call } = await start(t, "web-cap", pairs(25));
+  const scan = (await call("POST", "/cleanup/scan", { region: "IT" })).json;
+  const asked = scan.duplicates.map((g: { id: string; contactIds: string[] }) => ({ groupId: g.id, keepId: g.contactIds[0] }));
+  assert.equal(asked.length, 25);
+
+  // 50 contacts: too many for one request, but the preview only reads.
+  assert.deepEqual(await call("POST", "/cleanup/merge_batch", { groups: asked }), { status: 400, json: { error: "too_many_contacts" } });
+  assert.equal((await call("POST", "/cleanup/merge_batch", { groups: asked, dryRun: true })).json.groups, 25);
+  const first = await call("POST", "/cleanup/merge_batch", { groups: asked.slice(0, 20) });
+  assert.equal(first.json.merged, 20);
+  assert.equal(google.people.size, 30);
+
+  // 20 contacts an undo request: 10 groups, then the other 10.
+  const undo = `/cleanup/actions/${first.json.actionId}/undo`;
+  assert.deepEqual(await call("POST", undo, {}), { status: 200, json: { ok: true, remaining: 10 } });
+  assert.equal(google.people.size, 40);
+  assert.equal((await call("GET", "/cleanup/actions")).json[0].undone, undefined);
+  assert.deepEqual(await call("POST", undo, {}), { status: 200, json: { ok: true } });
+  assert.equal(google.people.size, 50);
+  assert.equal((await call("GET", "/cleanup/actions")).json[0].undone, true);
+});
+
+test("a group bigger than the cap is merged on its own", async (t) => {
+  withEnv({ SCS_DESKTOP: undefined }, t);
+  const big = Array.from({ length: 45 }, (_, i) => ({ resourceName: `people/big${i}`, metadata: meta("2025-01-01T10:00:00Z"), names: [{ displayName: "Big Group" }], phoneNumbers: [{ value: "+39 333 999 0000" }] }));
+  const { google, call } = await start(t, "web-big", big);
+  const scan = (await call("POST", "/cleanup/scan", { region: "IT" })).json;
+  const merged = await call("POST", "/cleanup/merge_batch", { groups: [{ groupId: scan.duplicates[0].id, keepId: "people/big0" }] });
+  assert.deepEqual([merged.status, merged.json.merged, google.people.size], [200, 1, 1]);
+});
+
+test("batch merge: Google failing in a later request keeps the entry, marks the scan stale and can be undone", async (t) => {
+  withEnv({ SCS_DESKTOP: undefined }, t);
+  const { google, call } = await start(t, "web-fail", pairs(3));
+  const scan = (await call("POST", "/cleanup/scan", { region: "IT" })).json;
+  const group = (id: string) => scan.duplicates.find((g: { contactIds: string[] }) => g.contactIds.includes(id));
+  const ask = (i: number) => ({ groupId: group(`people/p${i}a`).id, keepId: `people/p${i}a` });
+
+  const first = await call("POST", "/cleanup/merge_batch", { groups: [ask(0)] });
+  assert.equal(first.status, 200);
+  // The second request: one group merges, the next fails after its kept contact was changed.
+  const remove = google.remove.bind(google);
+  google.remove = async (id: string) => {
+    if (id === "people/p2b") throw Object.assign(new Error("quota"), { code: 500, response: { status: 500 } });
+    return remove(id);
+  };
+  const failed = await call("POST", "/cleanup/merge_batch", { groups: [ask(1), ask(2)], actionId: first.json.actionId });
+  assert.deepEqual([failed.status, failed.json.error, failed.json.actionId], [502, "google_unavailable", first.json.actionId]);
+  google.remove = remove;
+
+  // Still in History as incomplete, with the two groups that were merged or half merged; the scan is out of date.
+  const [entry] = (await call("GET", "/cleanup/actions")).json;
+  assert.deepEqual([entry.id, entry.incomplete, entry.title], [first.json.actionId, true, "2"]);
+  const state = (await call("GET", "/cleanup")).json.scan;
+  assert.equal(state.stale, true);
+  assert.deepEqual(state.duplicates, []);
+  assert.equal(google.people.has("people/p2b"), true);
+
+  assert.equal((await call("POST", `/cleanup/actions/${first.json.actionId}/undo`, {})).status, 200);
+  assert.equal(google.people.size, 6);
+  assert.deepEqual(google.people.get("people/p2a")!.phoneNumbers, [{ value: "+39 333 000 1002" }]);
+  assert.equal((await call("GET", "/cleanup/actions")).json[0].undone, true);
 });
 
 test("batch merge: a contact deleted since the scan skips its group, not the batch", async (t) => {

@@ -16,6 +16,8 @@ const { locale, t } = useI18n();
 const runs = ref<RunSummary[]>();
 const actions = ref<CleanupActionSummary[]>([]);
 const undoing = ref<string>();
+/** Groups of a batch still to undo, once the first request is back. */
+const undoLeft = ref<number>();
 
 async function undo(action: CleanupActionSummary): Promise<void> {
   const question =
@@ -29,10 +31,11 @@ async function undo(action: CleanupActionSummary): Promise<void> {
   if (!window.confirm(question)) return;
   undoing.value = action.id;
   try {
-    await api.undoCleanup(action.id);
+    await api.undoCleanup(action.id, (left) => (undoLeft.value = left));
     action.undone = true;
   } finally {
     undoing.value = undefined;
+    undoLeft.value = undefined;
   }
 }
 
@@ -202,7 +205,7 @@ onUnmounted(() => window.clearInterval(poll));
               <span v-else-if="action.incomplete" class="badge badge-warning badge-soft badge-sm">{{ $t("history.incomplete") }}</span>
             </td>
             <td class="text-right">
-              <button v-if="!action.undone" type="button" class="btn btn-ghost btn-xs" :disabled="undoing === action.id" @click="undo(action)">{{ $t("report.undo") }}</button>
+              <button v-if="!action.undone" type="button" class="btn btn-ghost btn-xs" :disabled="undoing === action.id" @click="undo(action)">{{ undoing === action.id && undoLeft ? $t("history.undoingLeft", undoLeft) : $t("report.undo") }}</button>
             </td>
           </tr>
         </tbody>

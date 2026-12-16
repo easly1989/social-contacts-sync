@@ -17,8 +17,10 @@ import { ContactsApi, peopleContactsApi, toCleanupContact } from "../src/cleanup
 import { groupId, pairKey, scanContacts } from "../src/cleanup/scan";
 import { CleanupAction, getAction, getPrefs, getScan, listActions, saveAction, savePrefs, setScan } from "../src/cleanup/store";
 
-/** Groups one merge_batch request may hold: Google takes about 40 writes a minute from us, so a request lasts about a minute. */
-export const maxBatchGroups = 20;
+/** Contacts one merge_batch request may hold (a lone larger group goes alone): Google takes about 40 writes a minute from us, so a request lasts about a minute. */
+export const maxBatchContacts = 40;
+/** Contacts whose undo one request may take: an undo writes up to twice per contact (the contact, then its photo). */
+export const maxUndoContacts = 20;
 
 // Clean up: scan, merge duplicates, history of merges with undo (issue #28).
 export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi = peopleContactsApi, newLimiter: () => RateLimiter = googleRateLimiter): express.Router {
@@ -199,7 +201,7 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
   });
 
   // Many groups at once (issue #120), each merged as MergePanel starts out. The web page sends them in
-  // chunks of `maxBatchGroups` at most, each adding to the same history entry (`actionId`).
+  // chunks of `maxBatchContacts` contacts at most, each adding to the same history entry (`actionId`).
   router.post("/cleanup/merge_batch", async (req: Request, res: Response) => {
     if (!jsonOnly(req, res)) return;
     const api = google(req, res);
@@ -211,7 +213,7 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
     if (!scan || !groups) return res.status(404).send({ error: "not_found" });
     const keepOf = (group: DuplicateGroup) => String(asked.find((a) => a.groupId === group.id)?.keepId);
     if (groups.some((g) => !g.contactIds.includes(keepOf(g)))) return res.status(400).send({ error: "invalid_request" });
-    if (!request.dryRun && asked.length > maxBatchGroups) return res.status(400).send({ error: "too_many_groups" });
+    if (!request.dryRun && groups.length > 1 && groups.reduce((n, g) => n + g.contactIds.length, 0) > maxBatchContacts) return res.status(400).send({ error: "too_many_contacts" });
 
     const sessionId = req.sessionID;
     const kept = getKeptPhotos(sessionId);
@@ -421,6 +423,7 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
     // Two undos, or an undo and a merge, would write the same contacts at once.
     if (getFromCache(req.sessionID, "cleanup_busy")) return res.status(409).send({ error: "busy" });
     const sessionId = req.sessionID;
+    let remaining = action.kind === "mergeBatch" ? action.backup.merges.filter((b) => b.steps.updated || b.steps.photo || b.steps.deleted.length).length : 0;
     setInCache(sessionId, "cleanup_busy", true);
     try {
       // A deletion is undone like the deleting half of a merge.
@@ -428,12 +431,18 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
         await undoMerge(api, action.backup, (backup) => saveAction(sessionId, { ...action, backup }));
         await restorePhotoMarks(api, sessionId, action.backup);
       } else if (action.kind === "mergeBatch") {
-        // Each backup remembers its own steps, so a retry carries on where this stopped.
+        // Each backup remembers its own steps, so the next request carries on where this one stopped.
+        // A request takes about a minute of writes at most; the page asks again while groups `remaining`.
         const limiter = newLimiter();
-        for (const [g, backup] of action.backup.merges.entries()) {
-          for (let i = 0; i < backup.people.length; i++) await limiter.removeTokens(1);
+        const pending = [...action.backup.merges.entries()].filter(([, b]) => b.steps.updated || b.steps.photo || b.steps.deleted.length);
+        let contacts = 0;
+        for (const [g, backup] of pending) {
+          if (contacts && contacts + backup.people.length > maxUndoContacts) break;
+          contacts += backup.people.length;
+          for (let i = 0; i < 2 * backup.people.length; i++) await limiter.removeTokens(1);
           await undoMerge(api, backup, () => saveAction(sessionId, action, g));
           await restorePhotoMarks(api, sessionId, backup);
+          remaining -= 1;
         }
       } else {
         const limiter = newLimiter();
@@ -442,11 +451,11 @@ export function cleanupRouter(contactsApi: (auth: OAuth2Client) => ContactsApi =
           beforeWrite: async () => void (await limiter.removeTokens(1)),
         });
       }
-      action.undone = true;
+      if (!remaining) action.undone = true;
       saveAction(sessionId, action);
       const scan = getScan(sessionId);
       if (scan) scan.stale = true;
-      res.send({ ok: true });
+      res.send(remaining ? { ok: true, remaining } : { ok: true });
     } catch (e) {
       console.error(`Undoing ${action.id} failed:`, e);
       res.status(502).send({ error: "google_unavailable", detail: googleDetail(e) });

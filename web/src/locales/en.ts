@@ -242,6 +242,7 @@ export default {
     undoNumbersConfirm: "Put the phone numbers back as they were before this change?",
     undoMergeConfirm: "Undo the merge of {name}? The deleted contacts are created again (with new IDs) and the kept one goes back as it was.",
     mergeBatch: "Merged 0 groups | Merged 1 group | Merged {count} groups",
+    undoingLeft: "Undoing… 1 group left | Undoing… {count} groups left",
     undoBatchConfirm: "Undo this whole batch? The deleted contacts are created again (with new IDs) and the kept ones go back as they were.",
   },
   report: {

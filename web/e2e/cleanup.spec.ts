@@ -348,7 +348,7 @@ test("not duplicates and shared number on the selection", async ({ page }) => {
   await expect(page.getByTestId("marked-shared")).toContainText("+393205550101");
 });
 
-test("a large batch is sent in chunks into one History entry", async ({ page }) => {
+test("a large batch is sent in chunks of about 40 contacts into one History entry, with a counter, and undone in several requests", async ({ page }) => {
   const scan = sampleScan();
   for (let i = 0; i < 25; i++) {
     const phone = { value: `+39 333 000 ${1000 + i}`, e164: `+39333000${1000 + i}` };
@@ -356,13 +356,27 @@ test("a large batch is sent in chunks into one History entry", async ({ page }) 
     scan.duplicates.push({ id: `g-x${i}`, contactIds: [`people/x${i}a`, `people/x${i}b`], reasons: ["phone"] });
   }
   backend.cleanupScan = scan;
+  let release!: () => void;
+  backend.batchGate = { after: 2, promise: new Promise<void>((resolve) => (release = resolve)) };
   await page.goto("/app/cleanup");
   await page.getByRole("button", { name: "Merge the 30 likely…" }).click();
-  await page.getByTestId("merge-preview").getByRole("button", { name: "Merge 30 groups" }).click();
+  const preview = page.getByTestId("merge-preview");
+  await preview.getByRole("button", { name: "Merge 30 groups" }).click();
+  // The first request took 20 groups (40 contacts); the second is still running.
+  await expect(preview.getByRole("status")).toContainText("Merging: 20 of 30 groups");
+  release();
   await expect(page.getByRole("status").filter({ hasText: "Merge done: 30 groups merged, 30 contacts removed." })).toBeVisible();
 
-  // Ten groups a request; the later requests join the entry the first one started.
-  expect(backend.batchRequests.map((r) => [r.groups.length, r.actionId])).toEqual([[10, undefined], [10, "merge-batch-1"], [10, "merge-batch-1"]]);
+  // The later request joins the entry the first one started.
+  expect(backend.batchRequests.map((r) => [r.groups.length, r.actionId])).toEqual([[20, undefined], [10, "merge-batch-1"]]);
   expect(backend.cleanupActions).toHaveLength(1);
   expect(backend.cleanupActions[0]).toMatchObject({ kind: "mergeBatch", title: "30", contacts: 60 });
+
+  // The server undoes a few groups a request: the page asks again until it is done.
+  backend.cleanupUndoRequests = 3;
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.goto("/app/history");
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await expect(page.getByText("Undone").first()).toBeVisible();
+  expect(backend.cleanupUndoCalls["merge-batch-1"]).toBe(3);
 });

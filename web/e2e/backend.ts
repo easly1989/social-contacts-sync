@@ -64,6 +64,9 @@ export class FakeBackend {
   cleanupScan: CleanupScan | null = null;
   nextScan?: CleanupScan;
   cleanupActions: CleanupActionSummary[] = [];
+  batchGate?: { after: number; promise: Promise<void> };
+  cleanupUndoRequests = 1;
+  cleanupUndoCalls: Record<string, number> = {};
   mergeRequests: MergeRequest[] = [];
   /** Bodies of the shared-number and country-code actions, by route. */
   cleanupRequests: { route: string; body: any }[] = [];
@@ -316,7 +319,9 @@ export class FakeBackend {
         earlier.contacts += contacts;
       } else if (merged.length) this.cleanupActions.unshift({ id, kind: "mergeBatch", at: new Date().toISOString(), title: String(merged.length), contacts });
       const result = { actionId: merged.length || earlier ? id : undefined, merged: merged.length, removed: merged.reduce((n, g) => n + g.contactIds.length - 1, 0), skipped, summary: this.cleanupSummary() };
-      return route.fulfill({ json: result });
+      // A test can hold one response back to look at the page while a later chunk is still running.
+      const gate = this.batchGate?.after === this.batchRequests.length ? this.batchGate.promise : undefined;
+      return gate ? gate.then(() => route.fulfill({ json: result })) : route.fulfill({ json: result });
     }
     if (pathname === "/api/cleanup/merge") {
       this.mergeRequests.push(body);
@@ -358,6 +363,9 @@ export class FakeBackend {
     const undo = /^\/api\/cleanup\/actions\/([^/]+)\/undo$/.exec(pathname);
     if (undo) {
       const action = this.cleanupActions.find((a) => a.id === decodeURIComponent(undo[1]));
+      // A test sets `cleanupUndoRequests` to make a batch take several requests, as a big one does.
+      this.cleanupUndoCalls[undo[1]] = (this.cleanupUndoCalls[undo[1]] ?? 0) + 1;
+      if (this.cleanupUndoCalls[undo[1]] < this.cleanupUndoRequests) return route.fulfill({ json: { ok: true, remaining: this.cleanupUndoRequests - this.cleanupUndoCalls[undo[1]] } });
       if (action) action.undone = true;
       return route.fulfill({ json: { ok: true } });
     }

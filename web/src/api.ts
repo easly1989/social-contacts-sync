@@ -83,7 +83,14 @@ export const api = {
   fixCountryCodes: (items: { contactId: string; value: string }[]) =>
     post<{ actionId: string; fixed: number; summary: CleanupSummary }>("/api/cleanup/fix_country_codes", { items }),
   cleanupActions: () => get<CleanupActionSummary[]>("/api/cleanup/actions"),
-  undoCleanup: (id: string) => post(`/api/cleanup/actions/${encodeURIComponent(id)}/undo`),
+  /** A big batch is undone a few groups a request: asks again while the server says groups `remaining`. */
+  undoCleanup: async (id: string, onRemaining?: (remaining: number) => void): Promise<void> => {
+    for (;;) {
+      const { remaining } = await post<{ ok: true; remaining?: number }>(`/api/cleanup/actions/${encodeURIComponent(id)}/undo`);
+      if (!remaining) return;
+      onRemaining?.(remaining);
+    }
+  },
   // Profile links (issue #51).
   /** `linkedin`: whether the desktop app may read LinkedIn with the login (issue #80). */
   linkLookup: (url: string, linkedin: boolean) => post<LinkLookup>("/api/links/lookup", { url, linkedin }),
