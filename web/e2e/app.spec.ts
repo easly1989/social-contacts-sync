@@ -131,7 +131,7 @@ test("history lists every run with its result", async ({ page }) => {
   await page.goto("/app/history");
   const rows = page.getByRole("row");
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(1)).toContainText("7 added · 1 errors");
+  await expect(rows.nth(1)).toContainText("7 added · 1 error");
   await expect(rows.nth(2)).toContainText("Review each");
   await screenshot(page, "24-history");
   await rows.nth(1).getByRole("link", { name: "Report" }).click();

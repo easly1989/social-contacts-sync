@@ -78,7 +78,7 @@ async function readAgain(network: string): Promise<void> {
     <p v-else-if="run.runId" class="flex items-center gap-2 text-sm text-success"><CircleCheck class="size-5" />{{ $t("summary.allDone") }}</p>
 
     <!-- Its details and the one-click Undo all (issue #121). -->
-    <LastSyncStrip v-if="run.runId" :run-id="run.runId" />
+    <LastSyncStrip v-if="run.runId" :run-id="run.runId" compact />
 
     <div class="flex flex-wrap gap-3">
       <span class="flex-1"></span>

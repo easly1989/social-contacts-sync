@@ -283,7 +283,6 @@ const stoppedReason = (network: keyof typeof networkInfo, stopped: string) => t(
           <div class="mt-2" :class="{ 'pl-7': readNetworks.length }">
             <div class="flex items-end justify-between text-sm">
               <span class="text-base-content/70">{{ run.total === undefined ? $t("syncRun.loading") : $t("syncRun.checked", { checked: number(run.checked, locale), total: number(run.total, locale) }) }}</span>
-              <span class="tabular-nums text-base-content/60">{{ Math.floor(run.progress) }}%</span>
             </div>
             <progress class="progress progress-primary mt-2 h-2.5 w-full" :value="run.progress" max="100"></progress>
             <div v-for="issue in run.issues" :key="issue.network ?? issue.source" class="mt-3 rounded-lg border border-error/30 bg-error/5 px-3 py-2 text-sm" data-testid="run-issue">

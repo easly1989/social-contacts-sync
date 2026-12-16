@@ -108,7 +108,7 @@ test("full flow: WhatsApp QR, Google sign-in, sync options, progress, done", asy
   await expect(page.getByTestId("count-queued")).toContainText("3");
   await expect(page.getByTestId("count-errors")).toContainText("1");
   // The stepper says how far the sync is, from any step.
-  await expect(page.getByTestId("wizard-step-run")).toContainText("40%");
+  await expect(page.getByTestId("wizard-step-run")).toContainText("Syncing…");
   const justApplied = page.getByRole("list", { name: "Just applied" });
   await expect(justApplied.getByRole("listitem")).toHaveCount(8);
   await expect(justApplied.getByRole("listitem").first()).toContainText("Francesco Greco");

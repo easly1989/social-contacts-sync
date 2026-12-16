@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { ArrowRight, CircleAlert, ImagePlus, ListChecks, LoaderCircle, Play, RefreshCw, Search, Sparkles, UserSearch } from "lucide-vue-next";
@@ -101,7 +101,7 @@ const whatsappLink = computed(() => (isDesktop.value ? "/app/settings/sources" :
 function activityText(run: RunSummary): string {
   if (run.mode === "session") return t("history.reviewResult", run.totalContacts);
   if (run.mode === "sync") return t("dashboard.syncResult", { applied: run.counters.added + run.counters.replaced, queued: run.counters.queued ?? 0 });
-  return t("history.resultText", { added: run.counters.added + run.counters.replaced, errors: run.counters.errors });
+  return t("history.resultText", { added: run.counters.added + run.counters.replaced, errors: t("lastSync.errors", { count: run.counters.errors }, run.counters.errors) });
 }
 
 async function load(refresh = false): Promise<void> {
@@ -123,6 +123,8 @@ async function load(refresh = false): Promise<void> {
 }
 
 onMounted(() => load());
+// A sync that has just ended is the last one now: the strip must not point at the one before.
+watch(running, (now, before) => before && !now && void load());
 
 // One click starts with the saved settings (issue #119); a sync already going is just shown.
 // Before the status is loaded nothing is known about the linked sources: no start yet.
@@ -187,7 +189,7 @@ const syncNow = () => router.push({ path: "/app/sync", query: running.value ? { 
             <!-- A fixed width, so the percentage doesn't move what sits beside it. -->
             <!-- While it runs the button is neutral: the accent is for starting one. It still opens the progress. -->
             <button type="button" class="btn btn-lg w-full sm:w-56" :class="running ? 'text-base-content' : 'btn-primary'" :disabled="!canSync" :aria-busy="running" data-testid="sync-now" @click="syncNow">
-              <LoaderCircle v-if="running" class="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /><Play v-else class="size-5" aria-hidden="true" />{{ running ? $t("syncNow.running", { percent: Math.floor(run.progress) }) : $t("dashboard.syncNow") }}
+              <LoaderCircle v-if="running" class="size-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /><Play v-else class="size-5" aria-hidden="true" />{{ running ? $t("syncNow.running") : $t("dashboard.syncNow") }}
             </button>
             <SyncSkipped :status="status" :linked="linked" />
           </div>
@@ -296,7 +298,7 @@ const syncNow = () => router.push({ path: "/app/sync", query: running.value ? { 
       </section>
 
       <!-- Latest photos -->
-      <section v-if="lastRun" class="flex flex-wrap items-center gap-5 rounded-box border border-base-300 bg-base-100 p-6 xl:col-span-3">
+      <section v-if="lastRun && !lastRun.undone" class="flex flex-wrap items-center gap-5 rounded-box border border-base-300 bg-base-100 p-6 xl:col-span-3">
         <div class="flex -space-x-3">
           <PhotoZoom v-for="{ index } in recentPhotos" :key="index" :src="api.photoUrl(lastRun.id, index, 'photo')">
             <img :src="api.photoUrl(lastRun.id, index, 'photo')" alt="" class="size-10 rounded-full object-cover ring-2 ring-base-100" />

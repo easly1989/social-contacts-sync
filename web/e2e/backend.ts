@@ -36,6 +36,8 @@ export class FakeBackend {
   /** The server's 409 for an undo while a sync, another undo or a bulk apply runs. */
   undoBusy = false;
   undoPace?: number;
+  /** The server accepts the undo and never gets anywhere (it died, Google is out). */
+  undoStuck = false;
   /** Contacts whose photo is marked as kept: an undo leaves them as they are. Contacts an undo fails on (Google said no). */
   undoKeptIds: string[] = [];
   undoFailIds: string[] = [];
@@ -192,6 +194,7 @@ export class FakeBackend {
           const indexes: number[] = body.indexes ?? run.results.map((_r, i) => i);
           const todo = indexes.filter((i) => ["added", "replaced", "linked"].includes(run.results[i]?.outcome) && !run.results[i].undone);
           // A test sets `undoPace` to make the undo go on at Google's pace: this many entries each time the page reads the run.
+          if (this.undoStuck) return route.fulfill({ status: 202, json: { ok: true } });
           if (this.undoPace) this.undoQueue.push(...todo.map((index) => ({ run, index })));
           else this.undoNow(run, todo);
           return route.fulfill({ status: 202, json: { ok: true } });

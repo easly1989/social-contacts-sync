@@ -14,7 +14,7 @@ import StatTile from "../../components/StatTile.vue";
 import WaitProgress from "../../components/WaitProgress.vue";
 import { api, withGoogleDetail } from "../../api";
 import { dateTime, duration, number } from "../../format";
-import { runUndo, runUndoShort, undoable as stillUndoable, undoWholeRun } from "../../runUndo";
+import { runUndo, runUndoShort, undoable as stillUndoable, undoShortText, undoWholeRun } from "../../runUndo";
 import { ContactResult, LinkLookup, ProfileReadsReport, RunRecord } from "../../../../interfaces/api";
 
 // Mockup 3.4 in issue #8.
@@ -91,7 +91,7 @@ function watchUndo(indexes?: number[]): void {
 // "Undo all": asked inside the app, then followed with one count shared with the Dashboard (issue #121).
 const confirming = ref(false);
 const progress = useTemplateRef<{ focus: () => void }>("progress");
-const short = computed(() => (runUndoShort.value?.runId === runId && !runUndo.value ? runUndoShort.value?.count ?? 0 : 0));
+const short = computed(() => (runUndoShort.value?.runId === runId && !runUndo.value ? runUndoShort.value : undefined));
 const keptLeft = computed(() => run.value?.results.filter((x) => x.undoKept).length ?? 0);
 const undoError = ref<string>();
 const undoingAll = computed(() => (runUndo.value?.runId === runId ? runUndo.value : undefined));
@@ -188,7 +188,7 @@ onUnmounted(() => window.clearInterval(poll));
           :started-at="undoingAll.startedAt"
           :text="$t('lastSync.undoing', { done: number(undoingAll.done, locale), total: number(undoingAll.total, locale) })"
         />
-        <p v-if="undoError || short" class="w-full text-xs text-error" role="alert">{{ undoError || $t("lastSync.undoCouldNot", { count: number(short, locale) }, short) }}</p>
+        <p v-if="undoError || short" class="w-full text-xs text-error" role="alert">{{ undoError || undoShortText(short!) }}</p>
         <p v-if="keptLeft" class="w-full text-xs text-base-content/70">{{ $t("lastSync.keptLeft", { done: number(run.results.filter((x) => x.undone).length, locale), kept: number(keptLeft, locale) }) }}</p>
       </section>
 
@@ -325,6 +325,6 @@ onUnmounted(() => window.clearInterval(poll));
       </section>
     </div>
     <div v-else class="grid place-items-center py-12"><span class="loading loading-spinner"></span></div>
-    <RunUndoConfirm v-if="confirming" :count="run?.results.filter(stillUndoable).length ?? 0" :review="review" @close="confirming = false" @confirm="undoAll" />
+    <RunUndoConfirm v-if="confirming && run" :record="run" :review="review" @close="confirming = false" @confirm="undoAll" />
   </AppShell>
 </template>

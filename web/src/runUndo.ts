@@ -14,11 +14,30 @@ import { ContactResult, RunRecord } from "../../interfaces/api";
 export const undoable = (r: ContactResult): boolean =>
   (r.outcome === "added" || r.outcome === "replaced" || r.outcome === "linked") && !r.undone && !r.undoKept && (r.outcome !== "replaced" || Boolean(r.hasPrevious));
 
+/** What an undo of the whole run will do, in the numbers the strip, the dialog, the button and the counter share. */
+export function undoSummary(record: RunRecord): { count: number; added: number; restored: number; links: number; cant: number } {
+  const left = record.results.filter(undoable);
+  return {
+    count: left.length,
+    added: left.filter((r) => r.outcome === "added").length,
+    restored: left.filter((r) => r.outcome === "replaced").length,
+    links: left.reduce((n, r) => n + (r.addedLink ? 1 : 0) + (r.profiles ?? []).filter((x) => x.added).length, 0),
+    // A replaced photo the run has no earlier photo of can't be put back.
+    cant: record.results.filter((r) => r.outcome === "replaced" && !r.undone && !r.undoKept && !r.hasPrevious).length,
+  };
+}
+
 /** `record`: the run as the last poll read it, so the pages showing it don't ask again. */
 export const runUndo = ref<{ runId: string; done: number; total: number; startedAt: number; record: RunRecord }>();
 
 /** How many changes the last undo of a run left (it failed, or it stopped moving): the pages say so until the next try. */
-export const runUndoShort = ref<{ runId: string; count: number }>();
+export const runUndoShort = ref<{ runId: string; count: number; stalled?: { done: number; total: number } }>();
+
+/** What the pages say when the last undo of a run left changes: some failed, or it stopped moving and may still be going. */
+export function undoShortText(short: { count: number; stalled?: { done: number; total: number } }): string {
+  const { t } = i18n.global;
+  return short.stalled ? t("lastSync.undoStill", short.stalled) : t("lastSync.undoCouldNot", { count: short.count }, short.count);
+}
 
 const pollEvery = 1500;
 /** Polls without a new entry undone before it gives up following: 30 seconds. */
@@ -59,8 +78,10 @@ async function follow(runId: string, total: number, startedAt: number): Promise<
     } else stalled++;
   }
   const short = total - done;
-  if (short > 0) runUndoShort.value = { runId, count: short };
+  // Nothing left to try but changes short: they failed. Still something to try after a stall: it may be going on.
+  const unfinished = pending > 0;
+  if (short > 0) runUndoShort.value = { runId, count: short, stalled: unfinished ? { done, total } : undefined };
   runUndo.value = undefined;
   const t = i18n.global.t;
-  void notifyDone(t(short > 0 ? "notify.undoIncomplete" : "notify.undoDone"), t("notify.undoBody", { done, total }));
+  void notifyDone(t(unfinished ? "notify.undoStill" : short > 0 ? "notify.undoIncomplete" : "notify.undoDone"), t("notify.undoBody", { done, total }));
 }

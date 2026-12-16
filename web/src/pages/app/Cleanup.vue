@@ -52,9 +52,14 @@ function syncSummary(): void {
 const scanProgress = ref<ScanProgress | null>(null);
 const scanStartedAt = ref(0);
 let scanPoll: number | undefined;
+// Google's pages hold 1000 contacts: the pace is known from the second page on. Everything read: the duplicates are being looked for.
+const scanFinding = computed(() => Boolean(scanProgress.value?.total && scanProgress.value.read >= scanProgress.value.total));
+const noScanEstimate = computed(() => (scanProgress.value?.read ?? 0) < 2000 || scanFinding.value);
+const scanTotal = computed(() => (scanFinding.value ? undefined : scanProgress.value?.total));
 const scanText = computed(() => {
   const p = scanProgress.value;
   if (!p?.read) return t("cleanup.scanStarting");
+  if (scanFinding.value) return t("cleanup.scanFinding");
   return p.total ? t("cleanup.scanReading", { read: number(p.read, locale.value), total: number(p.total, locale.value) }) : t("cleanup.scanReadingCount", { read: number(p.read, locale.value) });
 });
 
@@ -249,26 +254,30 @@ onUnmounted(() => window.clearInterval(scanPoll));
         <RefreshCw class="size-4" :class="{ 'animate-spin motion-reduce:animate-none': scanning }" />
         {{ scanning ? $t("cleanup.scanning") : $t("cleanup.scan") }}
       </button>
-      <WaitProgress v-if="scanning" class="mt-5 text-left" :done="scanProgress?.read ?? 0" :total="scanProgress?.total" :started-at="scanStartedAt" :text="scanText" />
+      <WaitProgress v-if="scanning" class="mt-5" :done="scanProgress?.read ?? 0" :total="scanTotal" :started-at="scanStartedAt" :no-estimate="noScanEstimate" :text="scanText" />
     </section>
 
     <template v-else>
       <div v-if="scanning" class="mb-4 rounded-box border border-base-300 bg-base-100 p-4">
-        <WaitProgress :done="scanProgress?.read ?? 0" :total="scanProgress?.total" :started-at="scanStartedAt" :text="scanText" />
+        <WaitProgress :done="scanProgress?.read ?? 0" :total="scanTotal" :started-at="scanStartedAt" :no-estimate="noScanEstimate" :text="scanText" />
       </div>
       <div v-if="scanError" class="alert alert-error mb-4 text-sm" role="alert">{{ scanError }}</div>
       <div v-if="done" class="alert mb-4 text-sm" :class="done.undone ? '' : 'alert-success alert-soft'" role="status">
         <CircleCheck class="size-4" />
-        <span class="flex-1">{{ done.undone ? done.undoneMessage : done.message }}</span>
-        <button v-if="!done.undone" type="button" class="btn btn-ghost btn-xs" :disabled="Boolean(cleanupUndo)" @click="undoDone">{{ $t("report.undo") }}</button>
-      </div>
-      <div v-if="undoProgress" class="mb-4 rounded-box border border-base-300 bg-base-100 p-4">
+        <!-- While the undo runs, its count takes the place of the message: the banner keeps its size. -->
         <WaitProgress
+          v-if="undoProgress"
+          class="flex-1"
           :done="undoProgress.done"
           :total="undoProgress.total"
           :started-at="undoProgress.startedAt"
           :text="undoProgress.total ? $t('wait.undoingCount', { done: number(undoProgress.done, locale), total: number(undoProgress.total, locale) }) : $t('wait.undoing')"
         />
+        <span v-else class="flex-1">{{ done.undone ? done.undoneMessage : done.message }}</span>
+        <button v-if="!done.undone && !undoProgress" type="button" class="btn btn-ghost btn-xs" :disabled="Boolean(cleanupUndo)" @click="undoDone">{{ $t("report.undo") }}</button>
+      </div>
+      <div v-else-if="cleanupUndo" class="mb-4 rounded-box border border-base-300 bg-base-100 p-4">
+        <WaitProgress :done="cleanupUndo.done" :total="cleanupUndo.total" :started-at="cleanupUndo.startedAt" :text="cleanupUndo.total ? $t('wait.undoingCount', { done: number(cleanupUndo.done, locale), total: number(cleanupUndo.total, locale) }) : $t('wait.undoing')" />
       </div>
       <div v-if="actionError" class="alert alert-error alert-soft mb-4 text-sm" role="alert">{{ actionError }}</div>
       <div v-if="scan.stale && !done?.undone" class="alert alert-warning alert-soft mb-4 text-sm" role="status">
@@ -297,7 +306,7 @@ onUnmounted(() => window.clearInterval(scanPoll));
         <DuplicatesTable
           v-if="scan.duplicates.length"
           :scan="scan"
-          :busy="busy"
+          :busy="busy || Boolean(cleanupUndo)"
           @review="(groupId, keepId) => (reviewing = { groupId, keepId })"
           @merge="(groups) => (batch = groups)"
           @not-duplicates="notDuplicatesMany"
